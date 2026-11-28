@@ -200,7 +200,7 @@ export default (mainHandler: Main): Types.ServerMethods => {
         },
         GetUserOperationsFromAdmin: async ({ req }) => {
             if (!req.user_id) throw new Error("user_id is required")
-            return mainHandler.paymentManager.GetUserOperations(req.user_id, req, true)
+            return mainHandler.paymentManager.GetUserOperationsFromAdmin(req)
         },
         GetAdminNodeSettings: async ({ ctx }) => {
             return mainHandler.adminManager.GetAdminNodeSettings()

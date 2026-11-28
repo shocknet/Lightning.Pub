@@ -410,6 +410,17 @@ type GetUserOfferInvoicesReq struct {
 	Include_unpaid bool   `json:"include_unpaid"`
 	Offer_id       string `json:"offer_id"`
 }
+type GetUserOperationsFromAdminRequest struct {
+	Before_operation_id string `json:"before_operation_id"`
+	Before_ts           int64  `json:"before_ts"`
+	Max_size            int64  `json:"max_size"`
+	User_id             string `json:"user_id"`
+}
+type GetUserOperationsFromAdminResponse struct {
+	Has_more   bool            `json:"has_more"`
+	Operations []UserOperation `json:"operations"`
+	User_id    string          `json:"user_id"`
+}
 type GetUserOperationsRequest struct {
 	Latestincominginvoice           *OperationsCursor `json:"latestIncomingInvoice"`
 	Latestincomingtx                *OperationsCursor `json:"latestIncomingTx"`

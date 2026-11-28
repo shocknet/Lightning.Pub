@@ -17,17 +17,17 @@ const outgoingInvoiceServiceFee = (T: TestBase, amount: number) =>
 const getUsersAdminInfo = (T: TestBase, req: Types.UsersAdminInfoRequest = {}) =>
     T.main.appUserManager.GetUsersAdminInfo(req)
 
-const getUserOperationsFromAdmin = (T: TestBase, userId: string, maxSize = 50) =>
-    T.main.paymentManager.GetUserOperations(userId, {
+const getUserOperationsFromAdmin = (
+    T: TestBase,
+    userId: string,
+    opts: { max_size?: number; before_ts?: number; before_operation_id?: string } = {}
+) =>
+    T.main.paymentManager.GetUserOperationsFromAdmin({
         user_id: userId,
-        max_size: maxSize,
-        latestIncomingInvoice: emptyCursor(),
-        latestIncomingTx: emptyCursor(),
-        latestIncomingUserToUserPayment: emptyCursor(),
-        latestOutgoingInvoice: emptyCursor(),
-        latestOutgoingTx: emptyCursor(),
-        latestOutgoingUserToUserPayment: emptyCursor(),
-    }, true)
+        max_size: opts.max_size ?? 50,
+        before_ts: opts.before_ts,
+        before_operation_id: opts.before_operation_id,
+    })
 
 export default async (T: TestBase) => {
     await safelySetUserBalance(T, T.user1, USER1_FUNDING_SATS)
@@ -93,20 +93,47 @@ const testGetUserOperationsFromAdminOutgoingPayment = async (T: TestBase) => {
     T.expect(user1.balance_sats).to.equal(USER1_FUNDING_SATS - OUTGOING_PAYMENT_SATS - serviceFee)
 
     const res = await getUserOperationsFromAdmin(T, T.user1.userId)
-    T.expect(Types.GetUserOperationsResponseValidate(res)).to.equal(null)
+    T.expect(Types.GetUserOperationsFromAdminResponseValidate(res)).to.equal(null)
     T.expect(res.user_id).to.equal(T.user1.userId)
+    T.expect(res.has_more).to.equal(false)
 
-    const incomingFunding = res.latestIncomingInvoiceOperations.operations.find(op =>
+    const incomingFunding = res.operations.find(op =>
         op.type === Types.UserOperationType.INCOMING_INVOICE && op.amount === USER1_FUNDING_SATS
     )
     T.expect(incomingFunding).to.not.equal(undefined)
 
-    const outgoingPayment = res.latestOutgoingInvoiceOperations.operations.find(op =>
+    const outgoingPayment = res.operations.find(op =>
         op.type === Types.UserOperationType.OUTGOING_INVOICE && op.amount === OUTGOING_PAYMENT_SATS
     )
     T.expect(outgoingPayment).to.not.equal(undefined)
     T.expect(outgoingPayment!.service_fee).to.equal(serviceFee)
-    T.d("GetUserOperationsFromAdmin returns outgoing invoice payments")
+    for (let i = 1; i < res.operations.length; i++) {
+        T.expect(res.operations[i - 1].paidAtUnix).to.be.at.least(res.operations[i].paidAtUnix)
+    }
+
+    const page1 = await getUserOperationsFromAdmin(T, T.user1.userId, { max_size: 1 })
+    T.expect(page1.operations).to.have.lengthOf(1)
+    T.expect(page1.has_more).to.equal(true)
+    const page2 = await getUserOperationsFromAdmin(T, T.user1.userId, {
+        max_size: 1,
+        before_ts: page1.operations[0].paidAtUnix,
+        before_operation_id: page1.operations[0].operationId,
+    })
+    T.expect(page2.operations).to.have.lengthOf(1)
+    T.expect(page2.operations[0].operationId).to.not.equal(page1.operations[0].operationId)
+    T.expect(page1.operations[0].paidAtUnix).to.be.at.least(page2.operations[0].paidAtUnix)
+
+    const zeroCursorPage = await getUserOperationsFromAdmin(T, T.user1.userId, {
+        max_size: 0,
+        before_ts: 0,
+        before_operation_id: "",
+    })
+    T.expect(zeroCursorPage.operations).to.have.lengthOf(res.operations.length)
+    await expectThrowsAsync(
+        getUserOperationsFromAdmin(T, T.user1.userId, { max_size: 1.5 }),
+        "max_size must be an integer"
+    )
+    T.d("GetUserOperationsFromAdmin returns newest-first operations with cursor pagination")
 }
 
 const testGetUserOperationsFromAdminWorksForBannedUser = async (T: TestBase) => {
@@ -128,8 +155,9 @@ const testGetUserOperationsFromAdminWorksForBannedUser = async (T: TestBase) => 
     )
 
     const res = await getUserOperationsFromAdmin(T, T.user1.userId)
-    T.expect(Types.GetUserOperationsResponseValidate(res)).to.equal(null)
-    T.expect(res.latestOutgoingInvoiceOperations.operations).to.have.lengthOf(1)
-    T.expect(res.latestOutgoingInvoiceOperations.operations[0].amount).to.equal(OUTGOING_PAYMENT_SATS)
+    T.expect(Types.GetUserOperationsFromAdminResponseValidate(res)).to.equal(null)
+    const outgoing = res.operations.filter(op => op.type === Types.UserOperationType.OUTGOING_INVOICE)
+    T.expect(outgoing).to.have.lengthOf(1)
+    T.expect(outgoing[0].amount).to.equal(OUTGOING_PAYMENT_SATS)
     T.d("GetUserOperationsFromAdmin still works for banned users")
 }

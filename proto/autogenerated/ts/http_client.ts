@@ -874,7 +874,7 @@ export default (params: ClientParams) => ({
         }
         return { status: 'ERROR', reason: 'invalid response' }
     },
-    GetUserOperationsFromAdmin: async (request: Types.GetUserOperationsRequest): Promise<ResultError | ({ status: 'OK' }& Types.GetUserOperationsResponse)> => {
+    GetUserOperationsFromAdmin: async (request: Types.GetUserOperationsFromAdminRequest): Promise<ResultError | ({ status: 'OK' }& Types.GetUserOperationsFromAdminResponse)> => {
         let finalRoute = '/api/admin/user/operations'
         const auth = await params.retrieveAdminAuth()
         if (auth === null) throw new Error('retrieveAdminAuth() returned null')
@@ -883,7 +883,7 @@ export default (params: ClientParams) => ({
         if (data.status === 'OK') { 
             const result = data
             if(!params.checkResult) return { status: 'OK', ...result }
-            const error = Types.GetUserOperationsResponseValidate(result)
+            const error = Types.GetUserOperationsFromAdminResponseValidate(result)
             if (error === null) { return { status: 'OK', ...result } } else return { status: 'ERROR', reason: error.message }
         }
         return { status: 'ERROR', reason: 'invalid response' }

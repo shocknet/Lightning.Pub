@@ -115,7 +115,7 @@ type Client struct {
 	GetUserOfferInvoices           func(req GetUserOfferInvoicesReq) (*OfferInvoices, error)
 	GetUserOffers                  func() (*UserOffers, error)
 	GetUserOperations              func(req GetUserOperationsRequest) (*GetUserOperationsResponse, error)
-	GetUserOperationsFromAdmin     func(req GetUserOperationsRequest) (*GetUserOperationsResponse, error)
+	GetUserOperationsFromAdmin     func(req GetUserOperationsFromAdminRequest) (*GetUserOperationsFromAdminResponse, error)
 	GetUsersAdminInfo              func(req UsersAdminInfoRequest) (*UsersAdminInfo, error)
 	HandleLnurlAddress             func(routeParams HandleLnurlAddress_RouteParams) (*LnurlPayInfoResponse, error)
 	HandleLnurlPay                 func(query HandleLnurlPay_Query) (*HandleLnurlPayResponse, error)
@@ -1682,7 +1682,7 @@ func NewClient(params ClientParams) *Client {
 			}
 			return &res, nil
 		},
-		GetUserOperationsFromAdmin: func(req GetUserOperationsRequest) (*GetUserOperationsResponse, error) {
+		GetUserOperationsFromAdmin: func(req GetUserOperationsFromAdminRequest) (*GetUserOperationsFromAdminResponse, error) {
 			auth, err := params.RetrieveAdminAuth()
 			if err != nil {
 				return nil, err
@@ -1704,7 +1704,7 @@ func NewClient(params ClientParams) *Client {
 			if result.Status == "ERROR" {
 				return nil, fmt.Errorf(result.Reason)
 			}
-			res := GetUserOperationsResponse{}
+			res := GetUserOperationsFromAdminResponse{}
 			err = json.Unmarshal(resBody, &res)
 			if err != nil {
 				return nil, err
