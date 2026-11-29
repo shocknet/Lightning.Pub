@@ -290,8 +290,8 @@ The nostr server will send back a message response, and inside the body there wi
 
 - GetUserOperationsFromAdmin
   - auth type: __Admin__
-  - input: [GetUserOperationsRequest](#GetUserOperationsRequest)
-  - output: [GetUserOperationsResponse](#GetUserOperationsResponse)
+  - input: [GetUserOperationsFromAdminRequest](#GetUserOperationsFromAdminRequest)
+  - output: [GetUserOperationsFromAdminResponse](#GetUserOperationsFromAdminResponse)
 
 - GetUsersAdminInfo
   - auth type: __Admin__
@@ -958,8 +958,8 @@ The nostr server will send back a message response, and inside the body there wi
   - auth type: __Admin__
   - http method: __post__
   - http route: __/api/admin/user/operations__
-  - input: [GetUserOperationsRequest](#GetUserOperationsRequest)
-  - output: [GetUserOperationsResponse](#GetUserOperationsResponse)
+  - input: [GetUserOperationsFromAdminRequest](#GetUserOperationsFromAdminRequest)
+  - output: [GetUserOperationsFromAdminResponse](#GetUserOperationsFromAdminResponse)
 
 - GetUsersAdminInfo
   - auth type: __Admin__
@@ -1643,6 +1643,17 @@ The nostr server will send back a message response, and inside the body there wi
 ### GetUserOfferInvoicesReq
   - __include_unpaid__: _boolean_
   - __offer_id__: _string_
+
+### GetUserOperationsFromAdminRequest
+  - __before_operation_id__: _string_ *this field is optional
+  - __before_ts__: _number_ *this field is optional
+  - __max_size__: _number_ *this field is optional
+  - __user_id__: _string_
+
+### GetUserOperationsFromAdminResponse
+  - __has_more__: _boolean_
+  - __operations__: ARRAY of: _[UserOperation](#UserOperation)_
+  - __user_id__: _string_
 
 ### GetUserOperationsRequest
   - __latestIncomingInvoice__: _[OperationsCursor](#OperationsCursor)_

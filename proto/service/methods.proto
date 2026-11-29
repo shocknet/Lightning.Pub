@@ -287,7 +287,7 @@ service LightningPub {
         option (nostr) = true;
     }
 
-    rpc GetUserOperationsFromAdmin(structs.GetUserOperationsRequest) returns (structs.GetUserOperationsResponse) {
+    rpc GetUserOperationsFromAdmin(structs.GetUserOperationsFromAdminRequest) returns (structs.GetUserOperationsFromAdminResponse) {
         option (auth_type) = "Admin";
         option (http_method) = "post";
         option (http_route) = "/api/admin/user/operations";

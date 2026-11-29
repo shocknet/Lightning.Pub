@@ -884,6 +884,19 @@ message GetUserOperationsResponse{
     optional string user_id = 7;
 }
 
+message GetUserOperationsFromAdminRequest {
+    string user_id = 1;
+    optional int64 max_size = 2;
+    optional int64 before_ts = 3;
+    optional string before_operation_id = 4;
+}
+
+message GetUserOperationsFromAdminResponse {
+    string user_id = 1;
+    repeated UserOperation operations = 2;
+    bool has_more = 3;
+}
+
 message AddProductRequest {
     string name = 1;
     int64 price_sats = 2;

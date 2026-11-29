@@ -558,6 +558,63 @@ export default class {
         }, txId)
     }
 
+    async GetUserOperationsPageDesc(
+        userId: string,
+        userSerialId: number,
+        cursorFor: (kind: UserAdminOperationKind) => AdminOpsTableCursor,
+        take: number,
+        txId?: string
+    ) {
+        const order = { paid_at_unix: 'DESC' as const, serial_id: 'DESC' as const }
+        const [
+            outgoingInvoices,
+            outgoingTransactions,
+            incomingInvoices,
+            incomingTransactions,
+            incomingUserToUser,
+            outgoingUserToUser,
+        ] = await Promise.all([
+            this.dbs.Find<UserInvoicePayment>('UserInvoicePayment', {
+                where: userOpPageWhere({ user: { user_id: userId } }, -1, cursorFor('OUTGOING_INVOICE')),
+                order,
+                take,
+            }, txId),
+            this.dbs.Find<UserTransactionPayment>('UserTransactionPayment', {
+                where: userOpPageWhere({ user: { user_id: userId } }, 0, cursorFor('OUTGOING_TX')),
+                order,
+                take,
+            }, txId),
+            this.dbs.Find<UserReceivingInvoice>('UserReceivingInvoice', {
+                where: userOpPageWhere({ user: { serial_id: userSerialId } }, 0, cursorFor('INCOMING_INVOICE')),
+                order,
+                take,
+            }, txId),
+            this.dbs.Find<AddressReceivingTransaction>('AddressReceivingTransaction', {
+                where: userOpPageWhere({ user_address: { user: { user_id: userId } } }, 0, cursorFor('INCOMING_TX')),
+                order,
+                take,
+            }, txId),
+            this.dbs.Find<UserToUserPayment>('UserToUserPayment', {
+                where: userOpPageWhere({ to_user: { user_id: userId } }, 0, cursorFor('INCOMING_USER_TO_USER')),
+                order,
+                take,
+            }, txId),
+            this.dbs.Find<UserToUserPayment>('UserToUserPayment', {
+                where: userOpPageWhere({ from_user: { user_id: userId } }, 0, cursorFor('OUTGOING_USER_TO_USER')),
+                order,
+                take,
+            }, txId),
+        ])
+        return {
+            outgoingInvoices,
+            outgoingTransactions,
+            incomingInvoices,
+            incomingTransactions,
+            incomingUserToUser,
+            outgoingUserToUser,
+        }
+    }
+
     async GetTotalFeesPaidInApp(app: Application | null, txId?: string) {
         if (!app) {
             return 0
@@ -1308,4 +1365,38 @@ function paidAtFilterWithUpper(range: { from?: number, to?: number }, upper: Fin
 
 function combineAnd<T>(operators: FindOperator<T>[]): FindOperator<T> {
     return operators.reduce((left, right) => And(left, right))
+}
+
+export type UserAdminOperationKind =
+    | 'INCOMING_INVOICE'
+    | 'OUTGOING_INVOICE'
+    | 'INCOMING_TX'
+    | 'OUTGOING_TX'
+    | 'INCOMING_USER_TO_USER'
+    | 'OUTGOING_USER_TO_USER'
+
+export type AdminOpsTableCursor =
+    | { mode: 'all' }
+    | { mode: 'lt'; ts: number }
+    | { mode: 'lte'; ts: number }
+    | { mode: 'sameType'; ts: number; serialId: number }
+
+function userOpPageWhere(
+    base: Record<string, any>,
+    minPaidExclusive: number,
+    cursor: AdminOpsTableCursor
+): any {
+    if (cursor.mode === 'all') {
+        return { ...base, paid_at_unix: MoreThan(minPaidExclusive) }
+    }
+    if (cursor.mode === 'lt') {
+        return { ...base, paid_at_unix: And(MoreThan(minPaidExclusive), LessThan(cursor.ts)) }
+    }
+    if (cursor.mode === 'lte') {
+        return { ...base, paid_at_unix: And(MoreThan(minPaidExclusive), LessThanOrEqual(cursor.ts)) }
+    }
+    return [
+        { ...base, paid_at_unix: And(MoreThan(minPaidExclusive), LessThan(cursor.ts)) },
+        { ...base, paid_at_unix: And(MoreThan(minPaidExclusive), Equal(cursor.ts)), serial_id: LessThan(cursor.serialId) },
+    ]
 }
