@@ -78,7 +78,6 @@
   },
   "devDependencies": {
     "@types/chai": "^4.3.4",
-    "@types/websocket": "^1.0.10",
     "ts-node": "10.7.0",
     "typescript": "~6.0.3"
   },
