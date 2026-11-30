@@ -179,7 +179,8 @@ export const setUserBalanceExact = async (T: TestBase, user: TestUserData, exact
 }
 
 export const runSanityCheck = async (T: TestBase) => {
-    const sanityChecker = new SanityChecker(T.main.storage, T.main.lnd)
+    const maxEntries = T.main.settings.getSettings().serviceSettings.eventLogMaxEntries
+    const sanityChecker = new SanityChecker(T.main.storage, T.main.lnd, maxEntries)
     await sanityChecker.VerifyEventsLog()
 }
 

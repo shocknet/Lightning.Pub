@@ -30,6 +30,7 @@ export type ServiceSettings = {
     servicePort: number
     recordPerformance: boolean
     skipSanityCheck: boolean
+    eventLogMaxEntries: number
     wizard: boolean
     wizardNonBlocking: boolean
     wizardConfigured: boolean
@@ -47,11 +48,16 @@ export type ServiceSettings = {
 
 export const LoadServiceSettingsFromEnv = (dbEnv: Record<string, string | undefined>, addToDb?: EnvCacher): ServiceSettings => {
     const port = chooseEnvInt("PORT", dbEnv, 1776, addToDb)
+    const eventLogMaxEntries = chooseEnvInt("EVENT_LOG_MAX_ENTRIES", dbEnv, 10000, addToDb)
+    if (eventLogMaxEntries < 0) {
+        throw new Error("EVENT_LOG_MAX_ENTRIES must be >= 0 (0 = unlimited)")
+    }
     return {
         serviceUrl: chooseEnv("SERVICE_URL", dbEnv, `http://localhost:${port}`, addToDb),
         servicePort: port,
         recordPerformance: chooseEnvBool("RECORD_PERFORMANCE", dbEnv, false, addToDb),
         skipSanityCheck: chooseEnvBool("SKIP_SANITY_CHECK", dbEnv, false, addToDb),
+        eventLogMaxEntries,
         disableExternalPayments: chooseEnvBool("DISABLE_EXTERNAL_PAYMENTS", dbEnv, false, addToDb),
         wizard: chooseEnvBool("WIZARD", dbEnv, false, addToDb),
         wizardNonBlocking: chooseEnvBool("WIZARD_NON_BLOCKING", dbEnv, false, addToDb),
