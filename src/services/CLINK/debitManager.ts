@@ -52,7 +52,7 @@ export class DebitManager {
     storage: Storage
     lnd: LND
     paymentManager: PaymentManager
-    pruneTimer: NodeJS.Timer
+    pruneTimer: NodeJS.Timeout
     notificationsManager: NotificationsManager
     backupManager: BackupManager
     authGate = new DebitAuthGate()

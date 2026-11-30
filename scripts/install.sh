@@ -12,7 +12,7 @@ log() {
   echo "$message" | sed 's/\\e\[[0-9;]*m//g' >> "$TMP_LOG_FILE"
 }
 
-SCRIPT_VERSION="0.3.3"
+SCRIPT_VERSION="0.3.4"
 REPO="shocknet/Lightning.Pub"
 BRANCH="dash2"
 
@@ -253,9 +253,9 @@ else
   log "Installation process completed successfully"
 
   # --- Move temporary log to permanent location ---
-  if [ -d "$HOME/lightning_pub" ]; then
-    mv "$TMP_LOG_FILE" "$HOME/lightning_pub/install.log"
-    chmod 600 "$HOME/lightning_pub/install.log"
+  if [ -d "$INSTALL_DIR" ]; then
+    mv "$TMP_LOG_FILE" "$INSTALL_DIR/install.log"
+    chmod 600 "$INSTALL_DIR/install.log"
   else
     # If the installation failed before the dir was created, clean up the temp log.
     rm -f "$TMP_LOG_FILE"

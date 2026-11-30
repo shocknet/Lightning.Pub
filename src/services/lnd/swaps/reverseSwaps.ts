@@ -1,7 +1,6 @@
 import secp256k1ZkpModule from '@vulpemventures/secp256k1-zkp';
 const zkpInit = (secp256k1ZkpModule as any).default || secp256k1ZkpModule;
 import { initEccLib, Transaction, address } from 'bitcoinjs-lib';
-// import bolt11 from 'bolt11';
 import {
     Musig, SwapTreeSerializer, TaprootUtils,
     constructClaimTransaction, OutputType, targetFee,

@@ -109,7 +109,7 @@ export class AdminManager {
     adminEnrollTokenPath: string
     adminConnectPath: string
     appNprofilePath: string
-    interval: NodeJS.Timer
+    interval: NodeJS.Timeout
     appNprofile: string
     lnd: LND
     swaps: Swaps

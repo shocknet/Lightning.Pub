@@ -1,6 +1,5 @@
 import axios, { AxiosRequestConfig } from 'axios';
 import { Network, Transaction } from 'bitcoinjs-lib';
-// import bolt11 from 'bolt11';
 import {
     Networks, OutputType, Scripts,
 } from 'boltz-core';

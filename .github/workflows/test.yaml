@@ -33,7 +33,7 @@ jobs:
           npm run build
           test -f build/src/index.js
           test ! -d build/src/tests
-      - name: Verify backup key compatibility using the npm prebuilt binary
+      - name: Verify backup key compatibility using Node.js Argon2
         run: |
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
@@ -47,6 +47,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
       - name: unzip the file
         run: unzip src/tests/regtestNetwork.zip
       - name: list files
@@ -141,7 +144,7 @@ jobs:
         continue-on-error: true
         run: npm list
       - name: Install dependencies
-        run: npm install
+        run: npm ci
       - name: Build service and tests
         run: npm run build:test
       - name: Start callback dummy server

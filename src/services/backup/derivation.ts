@@ -2,9 +2,15 @@
 // Each derivation version pins its own parameters, so they can be tightened
 // in a new version without invalidating existing backups.
 
-import crypto from 'crypto'
-import argon2 from 'argon2'
+import crypto from 'node:crypto'
+import { promisify } from 'node:util'
 import { opensshEd25519FromSeed } from './sshKey.js'
+
+if (typeof crypto.argon2 !== 'function') {
+    throw new Error(`Lightning.Pub requires Node.js 24.7.0 or newer with built-in Argon2 support. Found Node.js ${process.version} with OpenSSL ${process.versions.openssl}.`)
+}
+
+const argon2 = promisify(crypto.argon2)
 
 // --- Derivation v1 ---
 // A version fully determines all outputs, including the SFTP login, so a backup's version
@@ -59,17 +65,14 @@ function getDerivationParams(version: number): DerivationParams {
 }
 
 async function deriveMaster(phrase: string, params: DerivationParams): Promise<Buffer> {
-    const normalized = params.normalize(phrase)
-    const hash = await argon2.hash(normalized, {
-        type: argon2.argon2id,
-        salt: params.argon2Salt,
-        memoryCost: params.argon2MemoryCost,
-        timeCost: params.argon2TimeCost,
+    return argon2('argon2id', {
+        message: params.normalize(phrase),
+        nonce: params.argon2Salt,
+        memory: params.argon2MemoryCost,
+        passes: params.argon2TimeCost,
         parallelism: params.argon2Parallelism,
-        raw: true,
-        hashLength: 32,
+        tagLength: 32,
     })
-    return hash
 }
 
 function hkdfExpand(master: Buffer, info: string, length: number): Promise<Buffer> {

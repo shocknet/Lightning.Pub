@@ -1,10 +1,9 @@
-import 'dotenv/config' // TODO - test env
+import '../loadEnv.js'
 import chai from 'chai'
 import { AppData, initMainHandler, initSettings } from '../services/main/init.js'
 import Main from '../services/main/index.js'
 import Storage, { GetTestStorageSettings, LoadStorageSettingsFromEnv } from '../services/storage/index.js'
 import { User } from '../services/storage/entity/User.js'
-import chaiString from 'chai-string'
 import { defaultInvoiceExpiry } from '../services/storage/paymentStorage.js'
 import SanityChecker from '../services/main/sanityChecker.js'
 import LND, { LndHooks } from '../services/lnd/lnd.js'
@@ -18,7 +17,6 @@ import { LiquiditySettings, LoadLndSettingsFromEnv, LoadBobLndSettingsFromEnv, L
 import { NostrSender } from '../services/nostr/sender.js'
 import { SettingOverrideFunction } from '../services/main/settingsManager.js'
 import { getPublicKey } from 'nostr-tools'
-chai.use(chaiString)
 
 const pubFromByte = (n: number) => {
     const priv = new Uint8Array(32)
