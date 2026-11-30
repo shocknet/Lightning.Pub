@@ -1,5 +1,4 @@
-//import whyIsNodeRunning from 'why-is-node-running'
-import { globby } from 'globby'
+import { globSync } from 'node:fs'
 import { ChainTools, setupNetwork } from './networkSetup.js'
 import { Describe, SetupTest, teardown, TestBase, StorageTestBase, setupStorageTest, teardownStorageTest } from './testBase.js'
 import { SettingOverrideFunction } from '../services/main/settingsManager.js'
@@ -25,7 +24,7 @@ const getDescribe = (fileName: string): Describe => {
 const start = async () => {
     // Scope to compiled tests only: a repo-root ** glob walks Docker volume dirs under
     // volumes/lnd/*/data (root-owned, mode 0700), which breaks CI with EACCES.
-    const files = await globby("build/src/tests/**/*.spec.js")
+    const files = globSync("build/src/tests/**/*.spec.js")
     const modules: { file: string, module: TestModule }[] = []
     let devModule = -1
     for (const file of files) {

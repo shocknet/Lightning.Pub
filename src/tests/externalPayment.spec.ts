@@ -17,7 +17,7 @@ const testSuccessfulExternalPayment = async (T: TestBase) => {
     T.d("starting testSuccessfulExternalPayment")
     const application = await T.main.storage.applicationStorage.GetApplication(T.app.appId)
     const invoice = await T.externalAccessToOtherLnd.NewInvoice(500, "test", defaultInvoiceExpiry, { from: 'system', useProvider: false })
-    expect(invoice.payRequest).to.startWith("lnbcrt5u")
+    expect(invoice.payRequest.startsWith("lnbcrt5u")).to.equal(true)
     T.d("generated 500 sats invoice for external node")
 
     const pay = await T.main.paymentManager.PayInvoice(T.user1.userId, { invoice: invoice.payRequest, amount: 0 }, application)
@@ -35,7 +35,7 @@ const testFailedExternalPayment = async (T: TestBase) => {
     T.d("starting testFailedExternalPayment")
     const application = await T.main.storage.applicationStorage.GetApplication(T.app.appId)
     const invoice = await T.externalAccessToOtherLnd.NewInvoice(1500, "test", defaultInvoiceExpiry, { from: 'system', useProvider: false })
-    expect(invoice.payRequest).to.startWith("lnbcrt15u")
+    expect(invoice.payRequest.startsWith("lnbcrt15u")).to.equal(true)
     T.d("generated 1500 sats invoice for external node")
 
     await expectThrowsAsync(T.main.paymentManager.PayInvoice(T.user1.userId, { invoice: invoice.payRequest, amount: 0 }, application), "not enough balance to decrement")
@@ -53,7 +53,7 @@ const testSuccesfulReceivedExternalChainPayment = async (T: TestBase) => {
     /*     const balanceBefore = await T.main.storage.userStorage.GetUser(T.user1.userId)
         expect(balanceBefore.balance_sats).to.be.equal(0) */
     const user2Address = await T.main.paymentManager.NewAddress({ app_id: T.app.appId, app_user_id: T.user2.appUserIdentifier, user_id: T.user2.userId }, { addressType: Types.AddressType.WITNESS_PUBKEY_HASH })
-    expect(user2Address.address).to.startWith("bcrt1")
+    expect(user2Address.address.startsWith("bcrt1")).to.equal(true)
     T.d("generated external chain address for user2")
     const payment = await T.externalAccessToOtherLnd.PayAddress(user2Address.address, 1000, 3, "test", { from: 'system', useProvider: false })
     expect(payment.txid).to.not.be.undefined

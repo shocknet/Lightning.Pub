@@ -28,7 +28,7 @@ export class Watchdog {
     latestCheckStart = 0
     log = getLogger({ component: "watchdog" })
     ready = false
-    interval: NodeJS.Timer;
+    interval: NodeJS.Timeout;
     lndPubKey: string;
     lastHandlerRootOpsAtUnix = 0
     backupManager: BackupManager

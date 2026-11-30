@@ -73,7 +73,7 @@ const testFixedPriceOfferWithPayerData = async (T: TestBase) => {
         payer_data: { order_id: "abc123" },
     }
     const invoice = await T.main.offerManager.getNofferInvoice(offerReq, T.app.appId)
-    T.expect(invoice).to.startWith("lnbcrt")
+    T.expect(invoice.startsWith("lnbcrt")).to.equal(true)
     T.d("fixed-price noffer with payer_data returned bolt11 invoice")
 }
 
@@ -92,7 +92,7 @@ const testSpontaneousOfferWithPayerData = async (T: TestBase) => {
         payer_data: { order_id: "xyz789" },
     }
     const invoice = await T.main.offerManager.getNofferInvoice(offerReq, T.app.appId)
-    T.expect(invoice).to.startWith("lnbcrt")
+    T.expect(invoice.startsWith("lnbcrt")).to.equal(true)
     T.d("spontaneous noffer with payer_data returned bolt11 invoice")
 }
 
@@ -243,7 +243,7 @@ const testHandleClinkOfferWithPayerData = async (T: TestBase) => {
         appId: event.appId,
         eventId: event.id,
     }, offerReq)
-    T.expect(result.bolt11).to.startWith("lnbcrt")
+    T.expect(result.bolt11.startsWith("lnbcrt")).to.equal(true)
     T.d("HandleClinkOffer with payer_data returned bolt11 invoice")
 }
 
@@ -335,7 +335,7 @@ const testGetUserOfferInvoicesStoresPayerData = async (T: TestBase) => {
         payer_data: { order_id: "inv-456", quantity: 3 },
     }
     const invoice = await T.main.offerManager.getNofferInvoice(offerReq, T.app.appId)
-    T.expect(invoice).to.startWith("lnbcrt")
+    T.expect(invoice.startsWith("lnbcrt")).to.equal(true)
     const amount = decode(invoice).sections.find(section => section.name === "amount")
     T.expect(amount?.value).to.equal("3000000")
 
@@ -398,7 +398,7 @@ const testDefaultOfferStaysSpontaneous = async (T: TestBase) => {
         offer: defaultOfferId,
         amount_sats: 1000,
     }, T.app.appId)
-    T.expect(invoice).to.startWith("lnbcrt")
+    T.expect(invoice.startsWith("lnbcrt")).to.equal(true)
     T.d("default offer stays spontaneous and still accepts a webhook")
 }
 

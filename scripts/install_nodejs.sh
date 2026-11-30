@@ -2,7 +2,7 @@
 
 install_nodejs() {
   USER_HOME=$HOME
-  MINIMUM_VERSION="24.0.0"
+  MINIMUM_VERSION="24.7.0"
   
   log "${PRIMARY_COLOR}Checking${RESET_COLOR} for Node.js..."
 

@@ -33,7 +33,7 @@ jobs:
           npm run build
           test -f build/src/index.js
           test ! -d build/src/tests
-      - name: Verify backup key compatibility using the npm prebuilt binary
+      - name: Verify backup key compatibility using Node.js Argon2
         run: |
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
