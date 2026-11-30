@@ -2,9 +2,13 @@
 // Each derivation version pins its own parameters, so they can be tightened
 // in a new version without invalidating existing backups.
 
-import crypto from 'crypto'
+import crypto from 'node:crypto'
 import { promisify } from 'node:util'
 import { opensshEd25519FromSeed } from './sshKey.js'
+
+if (typeof crypto.argon2 !== 'function') {
+    throw new Error(`Lightning.Pub requires Node.js 24.7.0 or newer with built-in Argon2 support. Found Node.js ${process.version} with OpenSSL ${process.versions.openssl}.`)
+}
 
 const argon2 = promisify(crypto.argon2)
 

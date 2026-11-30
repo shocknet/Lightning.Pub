@@ -76,7 +76,7 @@ const testCallbackOnPayment = async (T: TestBase, hostname: string, amountSats: 
         http_callback_url: callbackUrl,
         invoice_req: { amountSats, memo: `callback test ${hostname}` },
     })
-    T.expect(invoiceRes.invoice.startsWith("lnbcrt")).to.equal(true)
+    T.expect(invoiceRes.invoice).to.match(/^lnbcrt/)
     T.d(`generated ${amountSats} sats invoice with callback on ${hostname}`)
 
     const application = await T.main.storage.applicationStorage.GetApplication(T.app.appId)

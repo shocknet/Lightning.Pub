@@ -55,21 +55,20 @@
     "better-sqlite3": "^12.8.0",
     "bitcoinjs-lib": "^6.1.10",
     "boltz-core": "^3.0.0",
-    "chai": "^4.3.7",
     "cors": "^2.8.6",
     "csv": "^6.6.4",
     "ecpair": "^3.0.0",
     "express": "^4.22.3",
     "express-ws": "^5.0.2",
+    "grpc-tools": "^1.12.4",
     "jsonwebtoken": "^9.0.3",
     "light-bolt11-decoder": "^3.2.0",
-    "node-fetch": "^2.7.0",
     "nostr-tools": "^2.25.2",
     "qrcode-terminal": "^0.12.0",
     "reflect-metadata": "^0.2.2",
     "ssh2": "^1.17.0",
     "tiny-secp256k1": "^2.2.4",
-    "ts-node": "^10.7.0",
+    "ts-node": "10.7.0",
     "typeorm": "^0.3.31",
     "typescript": "~6.0.3",
     "uri-template": "^2.0.0",
@@ -78,8 +77,7 @@
   },
   "devDependencies": {
     "@types/chai": "^4.3.4",
-    "ts-node": "10.7.0",
-    "typescript": "~6.0.3"
+    "chai": "^4.3.7"
   },
   "overrides": {
     "@scure/base": "$@scure/base",

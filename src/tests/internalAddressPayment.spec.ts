@@ -24,7 +24,7 @@ export default async (T: TestBase) => {
 const testSuccessfulInternalAddressPayment = async (T: TestBase) => {
     T.d("starting testSuccessfulInternalAddressPayment")
     const user2Address = await T.main.paymentManager.NewAddress(userContext(T, T.user2), { addressType: Types.AddressType.WITNESS_PUBKEY_HASH })
-    expect(user2Address.address.startsWith("bcrt1")).to.equal(true)
+    expect(user2Address.address).to.match(/^bcrt1/)
     T.d("generated internal chain address for user2")
 
     const pay = await T.main.paymentManager.PayAddress(userContext(T, T.user1), {
@@ -35,7 +35,7 @@ const testSuccessfulInternalAddressPayment = async (T: TestBase) => {
     expect(pay.txId).to.not.be.undefined
     expect(pay.network_fee).to.be.equal(0)
     expect(pay.service_fee).to.be.equal(6)
-    expect(pay.operation_id.startsWith(`${Types.UserOperationType.OUTGOING_TX}-`)).to.equal(true)
+    expect(pay.operation_id).to.match(new RegExp(`^${Types.UserOperationType.OUTGOING_TX}-`))
     T.d("paid 1000 sats to user2's internal address from user1")
 
     const application = await T.main.storage.applicationStorage.GetApplication(T.app.appId)
