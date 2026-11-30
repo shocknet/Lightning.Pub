@@ -21,8 +21,23 @@ const refundInvoiceFromData = (data: string): string | null => {
     return null
 }
 
-const eventMentionsInvoice = (e: LoggedEvent, invoice: string) =>
-    e.data === invoice || e.data.endsWith(':' + invoice)
+const lndTimestampMs = (creationDateSec?: bigint, creationTimeNs?: bigint): number | undefined => {
+    if (creationTimeNs != null && creationTimeNs > 0n) {
+        return Number(creationTimeNs / 1_000_000n)
+    }
+    if (creationDateSec != null && creationDateSec > 0n) {
+        return Number(creationDateSec) * 1000
+    }
+    return undefined
+}
+
+/** True when the kept log starts at/after LND's oldest fetched entry, so every remaining event is inside the 1000-item window. */
+export const lndFetchCoversLogStart = (firstEventTimestampMs: number | undefined, lndOldestTimestampMs: number | undefined): boolean => {
+    if (firstEventTimestampMs == null || lndOldestTimestampMs == null || lndOldestTimestampMs <= 0) {
+        return false
+    }
+    return firstEventTimestampMs >= lndOldestTimestampMs
+}
 
 /**
  * Index of the first event to keep when capping the log to `maxEntries` newest rows.
@@ -369,11 +384,16 @@ export default class SanityChecker {
         this.requireLndInvoices = this.invoices.length < 1000
         this.oldestPaymentRequest = oldestPayment?.paymentRequest || null
         this.oldestInvoiceRequest = oldestInvoice?.paymentRequest || null
-        // After truncation the oldest LND entry may be gone from the log; start LND checks immediately so the remaining window is still covered.
-        if (this.oldestPaymentRequest && !this.events.some(e => eventMentionsInvoice(e, this.oldestPaymentRequest!))) {
+        // Truncation (or a log that only covers recent activity) can start after LND's
+        // oldest fetched item. Require LND checks from the first kept event in that case.
+        // Do not key off "oldest paymentRequest missing from the log": that invoice may
+        // be a rebalance/swap/manual LND entry Pub never recorded, and flipping early
+        // would fail events that are still older than LND's 1000-item window.
+        const firstEventTs = this.events[0]?.timestampMs
+        if (lndFetchCoversLogStart(firstEventTs, lndTimestampMs(oldestPayment?.creationDate, oldestPayment?.creationTimeNs))) {
             this.requireLndPayments = true
         }
-        if (this.oldestInvoiceRequest && !this.events.some(e => eventMentionsInvoice(e, this.oldestInvoiceRequest!))) {
+        if (lndFetchCoversLogStart(firstEventTs, lndTimestampMs(oldestInvoice?.creationDate))) {
             this.requireLndInvoices = true
         }
         this.log(INFO, "checking", this.events.length, "events; lnd window payments=", this.payments.length, "invoices=", this.invoices.length)

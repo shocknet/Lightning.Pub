@@ -2,7 +2,7 @@ import path from 'path'
 import fs, { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import EventsLogManager, { LoggedEvent } from '../services/storage/eventsLog.js'
-import { eventLogCutIndex } from '../services/main/sanityChecker.js'
+import { eventLogCutIndex, lndFetchCoversLogStart } from '../services/main/sanityChecker.js'
 import { StorageTestBase } from './testBase.js'
 
 export const ignore = false
@@ -32,6 +32,7 @@ export default async (T: StorageTestBase) => {
     testCutPullsBackForRefund(T)
     testCutPullsBackForPending(T)
     testCutStabilizesNestedRefunds(T)
+    testLndFetchCoversLogStart(T)
     await testReplaceLogsThenAppend(T)
     await testReplaceLogsKeepsEventsLoggedAfterSnapshot(T)
 }
@@ -115,6 +116,18 @@ const testCutStabilizesNestedRefunds = (T: StorageTestBase) => {
     // which includes A's refund, which then pulls to A's decrement (0).
     T.expect(eventLogCutIndex(events, 2, [])).to.equal(0)
     T.d('nested refunds stabilize cut to earliest needed decrement')
+}
+
+const testLndFetchCoversLogStart = (T: StorageTestBase) => {
+    T.d('starting testLndFetchCoversLogStart')
+    const lndOldestMs = 1_700_000_000_000
+    T.expect(lndFetchCoversLogStart(lndOldestMs + 1, lndOldestMs)).to.equal(true)
+    T.expect(lndFetchCoversLogStart(lndOldestMs, lndOldestMs)).to.equal(true)
+    T.expect(lndFetchCoversLogStart(lndOldestMs - 1, lndOldestMs)).to.equal(false)
+    T.expect(lndFetchCoversLogStart(undefined, lndOldestMs)).to.equal(false)
+    T.expect(lndFetchCoversLogStart(lndOldestMs, undefined)).to.equal(false)
+    T.expect(lndFetchCoversLogStart(lndOldestMs, 0)).to.equal(false)
+    T.d('LND window covers log start only when the first kept event is at/after LND oldest')
 }
 
 const testReplaceLogsThenAppend = async (T: StorageTestBase) => {
