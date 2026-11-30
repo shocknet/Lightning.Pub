@@ -146,7 +146,8 @@ export const initMainHandler = async (log: PubLogger, settingsManager: SettingsM
         }
     }
     if (!settingsManager.getSettings().serviceSettings.skipSanityCheck && !settingsManager.getSettings().liquiditySettings.useOnlyLiquidityProvider) {
-        const sanityChecker = new SanityChecker(storageManager, mainHandler.lnd)
+        const maxEntries = settingsManager.getSettings().serviceSettings.eventLogMaxEntries
+        const sanityChecker = new SanityChecker(storageManager, mainHandler.lnd, maxEntries)
         await sanityChecker.VerifyEventsLog()
     }
     const defaultAppName = settingsManager.getSettings().serviceSettings.defaultAppName

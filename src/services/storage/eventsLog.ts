@@ -21,30 +21,59 @@ type TimeEntry = {
 }
 const columns = ["timestampMs", "userId", "appUserId", "appId", "balance", "type", "data", "amount"]
 type StringerWrite = (chunk: any, cb: (error: Error | null | undefined) => void) => boolean
+const eventToRow = (e: LoggedEvent): (string | number)[] =>
+    [e.timestampMs, e.userId, e.appUserId, e.appId, e.balance, e.type, e.data, e.amount]
 export default class EventsLogManager {
     eventLogPath: string
     log = getLogger({ component: "EventsLogManager" })
-    stringerWrite: StringerWrite
+    private stringerWrite: StringerWrite
+    private appendStringer: { end: () => void } | null = null
+    private appendOut: fs.WriteStream | null = null
+    private writeQueue: Promise<void> = Promise.resolve()
     constructor(eventLogPath: string) {
         this.eventLogPath = eventLogPath
-        const exists = fs.existsSync(eventLogPath)
-        if (!exists) {
-            const stringer = stringify({ header: true, columns })
-            stringer.pipe(fs.createWriteStream(eventLogPath, { flags: 'a' }))
-            this.stringerWrite = (chunk, cb) => stringer.write(chunk, cb)
-        } else {
-            const stringer = stringify({})
-            stringer.pipe(fs.createWriteStream(eventLogPath, { flags: 'a' }))
-            this.stringerWrite = (chunk, cb) => stringer.write(chunk, cb)
-        }
+        this.openAppendStream(!fs.existsSync(eventLogPath))
     }
 
+    private openAppendStream = (withHeader: boolean) => {
+        const stringer = withHeader ? stringify({ header: true, columns }) : stringify({})
+        const out = fs.createWriteStream(this.eventLogPath, { flags: 'a' })
+        stringer.pipe(out)
+        this.appendStringer = stringer
+        this.appendOut = out
+        this.stringerWrite = (chunk, cb) => stringer.write(chunk, cb)
+    }
 
+    private closeAppendStream = (): Promise<void> => {
+        const stringer = this.appendStringer
+        const out = this.appendOut
+        this.appendStringer = null
+        this.appendOut = null
+        if (!stringer || !out) {
+            return Promise.resolve()
+        }
+        return new Promise<void>((res, rej) => {
+            if (out.writableFinished) {
+                try { stringer.end() } catch { /* already closed */ }
+                return res()
+            }
+            out.once('finish', () => res())
+            out.once('error', rej)
+            stringer.end()
+        })
+    }
 
     LogEvent = (e: Omit<LoggedEvent, 'timestampMs'>) => {
         //this.log(e.type, "->", e.userId, "->", e.appId, "->", e.appUserId, "->", e.balance, "->", e.data, "->", e.amount)
-        this.write([Date.now(), e.userId, e.appUserId, e.appId, e.balance, e.type, e.data, e.amount])
+        const timestampMs = Date.now()
+        void this.enqueueWrite(() => this.writeRow([timestampMs, e.userId, e.appUserId, e.appId, e.balance, e.type, e.data, e.amount]))
     }
+
+    /** Wait until queued writes are on disk (closes and reopens the appender). */
+    Flush = () => this.enqueueWrite(async () => {
+        await this.closeAppendStream()
+        this.openAppendStream(false)
+    })
 
     GetAllLogs = async (path?: string): Promise<LoggedEvent[]> => {
         const logs = await this.Read(path)
@@ -73,13 +102,59 @@ export default class EventsLogManager {
         return { timestampMs: +timestampMs, userId, appUserId, appId, balance: +balance, type: type as LoggedEventType, data, amount: +amount }
     }
 
-    write = async (args: (string | number)[]) => {
+    private enqueueWrite = (op: () => Promise<void>): Promise<void> => {
+        const next = this.writeQueue.then(op, op)
+        this.writeQueue = next.catch(() => { })
+        return next
+    }
+
+    private writeRow = async (args: (string | number)[]) => {
         return new Promise<void>((res, rej) => {
             this.stringerWrite(args, err => {
                 if (err) {
                     rej(err)
                 } else { res() }
             })
+        })
+    }
+
+    /**
+     * Atomically replace the CSV with the given events (header + rows), then reopen append.
+     * If `originalCount` is set, events appended after that snapshot (e.g. during the sanity
+     * check) are preserved on the tail so they are not dropped by the rewrite.
+     */
+    ReplaceLogs = async (events: LoggedEvent[], originalCount?: number): Promise<void> => {
+        await this.enqueueWrite(async () => {
+            await this.closeAppendStream()
+            let toWrite = events
+            if (originalCount !== undefined) {
+                const current = await this.Read()
+                if (current.length > originalCount) {
+                    toWrite = events.concat(current.slice(originalCount))
+                }
+            }
+            const tmpPath = this.eventLogPath + '.tmp'
+            try {
+                await new Promise<void>((res, rej) => {
+                    const stringer = stringify({ header: true, columns })
+                    const out = fs.createWriteStream(tmpPath, { flags: 'w' })
+                    stringer.pipe(out)
+                    out.on('error', rej)
+                    stringer.on('error', rej)
+                    out.on('finish', () => res())
+                    for (const e of toWrite) {
+                        stringer.write(eventToRow(e))
+                    }
+                    stringer.end()
+                })
+                fs.renameSync(tmpPath, this.eventLogPath)
+            } catch (err) {
+                try { fs.unlinkSync(tmpPath) } catch { /* tmp may not exist */ }
+                this.openAppendStream(false)
+                throw err
+            }
+            this.openAppendStream(false)
+            this.log("replaced event log with", toWrite.length, "entries")
         })
     }
 

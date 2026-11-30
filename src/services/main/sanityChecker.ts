@@ -10,9 +10,89 @@ type UniqueIncrementReasons = 'fees' | 'routing_fee_refund' | 'payment_refund'
 type CommonReasons = 'invoice' | 'address' | 'u2u'
 type Reason = UniqueDecrementReasons | UniqueIncrementReasons | CommonReasons
 const incrementTwiceAllowed = ['fees', 'ban']
+
+const refundInvoiceFromData = (data: string): string | null => {
+    if (data.startsWith('payment_refund:')) {
+        return data.slice('payment_refund:'.length)
+    }
+    if (data.startsWith('routing_fee_refund:')) {
+        return data.slice('routing_fee_refund:'.length)
+    }
+    return null
+}
+
+const lndTimestampMs = (creationDateSec?: bigint, creationTimeNs?: bigint): number | undefined => {
+    if (creationTimeNs != null && creationTimeNs > 0n) {
+        return Number(creationTimeNs / 1_000_000n)
+    }
+    if (creationDateSec != null && creationDateSec > 0n) {
+        return Number(creationDateSec) * 1000
+    }
+    return undefined
+}
+
+/** True when the kept log starts at/after LND's oldest fetched entry, so every remaining event is inside the 1000-item window. */
+export const lndFetchCoversLogStart = (firstEventTimestampMs: number | undefined, lndOldestTimestampMs: number | undefined): boolean => {
+    if (firstEventTimestampMs == null || lndOldestTimestampMs == null || lndOldestTimestampMs <= 0) {
+        return false
+    }
+    return firstEventTimestampMs >= lndOldestTimestampMs
+}
+
+/**
+ * Index of the first event to keep when capping the log to `maxEntries` newest rows.
+ * 0 means keep everything. Cut is pulled earlier when a kept refund or pending
+ * invoice payment needs its matching balance_decrement in the contiguous suffix.
+ */
+export const eventLogCutIndex = (events: LoggedEvent[], maxEntries: number, pendingInvoices: string[]): number => {
+    if (maxEntries === 0 || events.length <= maxEntries) {
+        return 0
+    }
+    let cut = events.length - maxEntries
+
+    const decrementIndexByData = new Map<string, number>()
+    for (let i = 0; i < events.length; i++) {
+        const e = events[i]
+        if (e.type === 'balance_decrement' && !decrementIndexByData.has(e.data)) {
+            decrementIndexByData.set(e.data, i)
+        }
+    }
+
+    const pullCutToDecrement = (invoice: string): boolean => {
+        const idx = decrementIndexByData.get(invoice)
+        if (idx !== undefined && idx < cut) {
+            cut = idx
+            return true
+        }
+        return false
+    }
+
+    for (const invoice of pendingInvoices) {
+        pullCutToDecrement(invoice)
+    }
+
+    let changed = true
+    while (changed) {
+        changed = false
+        for (let i = cut; i < events.length; i++) {
+            const e = events[i]
+            if (e.type !== 'balance_increment') {
+                continue
+            }
+            const invoice = refundInvoiceFromData(e.data)
+            if (invoice && pullCutToDecrement(invoice)) {
+                changed = true
+            }
+        }
+    }
+
+    return cut
+}
+
 export default class SanityChecker {
     storage: Storage
     lnd: LND
+    maxEntries: number
 
     events: LoggedEvent[] = []
     invoices: Invoice[] = []
@@ -27,9 +107,10 @@ export default class SanityChecker {
     liveUsers: Record<string, boolean> = {}
     log = getLogger({ component: "SanityChecker" })
     users: Record<string, { ts: number, updatedBalance: number }> = {}
-    constructor(storage: Storage, lnd: LND) {
+    constructor(storage: Storage, lnd: LND, maxEntries = 10000) {
         this.storage = storage
         this.lnd = lnd
+        this.maxEntries = maxEntries
     }
 
     private oldestInvoice = (): Invoice | null => {
@@ -275,7 +356,24 @@ export default class SanityChecker {
     }
 
     async VerifyEventsLog() {
-        this.events = await this.storage.eventsLog.GetAllLogs()
+        const allEvents = await this.storage.eventsLog.GetAllLogs()
+        let pendingInvoices: string[] = []
+        if (this.maxEntries > 0 && allEvents.length > this.maxEntries) {
+            const pending = await this.storage.paymentStorage.GetPendingPayments()
+            pendingInvoices = pending.map(p => p.invoice)
+        }
+        const cut = eventLogCutIndex(allEvents, this.maxEntries, pendingInvoices)
+        this.events = cut > 0 ? allEvents.slice(cut) : allEvents
+        if (this.maxEntries > 0 && allEvents.length > this.maxEntries) {
+            if (cut === 0) {
+                this.log(INFO, "retaining full event log,", allEvents.length, "events (above cap", this.maxEntries, ") to keep refunds/pending payments contiguous")
+            } else if (this.events.length > this.maxEntries) {
+                this.log(INFO, "retaining", this.events.length, "events (above cap", this.maxEntries, ") to keep refunds/pending payments contiguous")
+            } else {
+                this.log(INFO, "truncating event log from", allEvents.length, "to", this.events.length, "entries")
+            }
+        }
+
         this.invoices = (await this.lnd.GetAllInvoices(1000)).invoices
         this.payments = (await this.lnd.GetAllPayments(1000)).payments
 
@@ -286,6 +384,18 @@ export default class SanityChecker {
         this.requireLndInvoices = this.invoices.length < 1000
         this.oldestPaymentRequest = oldestPayment?.paymentRequest || null
         this.oldestInvoiceRequest = oldestInvoice?.paymentRequest || null
+        // Truncation (or a log that only covers recent activity) can start after LND's
+        // oldest fetched item. Require LND checks from the first kept event in that case.
+        // Do not key off "oldest paymentRequest missing from the log": that invoice may
+        // be a rebalance/swap/manual LND entry Pub never recorded, and flipping early
+        // would fail events that are still older than LND's 1000-item window.
+        const firstEventTs = this.events[0]?.timestampMs
+        if (lndFetchCoversLogStart(firstEventTs, lndTimestampMs(oldestPayment?.creationDate, oldestPayment?.creationTimeNs))) {
+            this.requireLndPayments = true
+        }
+        if (lndFetchCoversLogStart(firstEventTs, lndTimestampMs(oldestInvoice?.creationDate))) {
+            this.requireLndInvoices = true
+        }
         this.log(INFO, "checking", this.events.length, "events; lnd window payments=", this.payments.length, "invoices=", this.invoices.length)
 
         this.incrementSources = {}
@@ -306,6 +416,10 @@ export default class SanityChecker {
         }
         await this.verifyReconstructedBalances()
         this.log(INFO, "events log ok,", this.events.length, "events,", Object.keys(this.users).length, "users")
+
+        if (cut > 0) {
+            await this.storage.eventsLog.ReplaceLogs(this.events, allEvents.length)
+        }
     }
 
     private async userIsLive(userId: string) {
