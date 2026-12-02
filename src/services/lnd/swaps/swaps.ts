@@ -23,6 +23,7 @@ import {
     caughtErrorMessage,
     getNetwork,
     inspectRefundSpend,
+    isBolt11InvoiceExpired,
     RefundSpendView,
     refundTargetVbytes,
     scriptDustLimit,
@@ -201,10 +202,17 @@ export class Swaps {
         }
     }
 
+    isSwapActive = (swapOperationId: string): boolean => Boolean(this.waitingSwaps[swapOperationId])
+
     ListInvoiceSwaps = async (appUserId: string, source: SwapActorSource = 'user'): Promise<Types.InvoiceSwapsList> => {
         assertSwapActor(appUserId, source)
         const info = await this.lnd.GetInfo()
         const currentBlockHeight = info.blockHeight
+        try {
+            await this.storage.paymentStorage.DeleteExpiredInvoiceSwaps(currentBlockHeight, undefined, undefined, this.isSwapActive)
+        } catch (err: any) {
+            this.log(ERROR, "failed to prune expired invoice swaps", err?.message || err)
+        }
         const completedSwaps = await this.storage.paymentStorage.ListCompletedInvoiceSwaps(appUserId)
         const pendingSwaps = await this.storage.paymentStorage.ListPendingInvoiceSwaps(appUserId)
         const quotes: Types.InvoiceSwapOperation[] = pendingSwaps.map(s => ({ quote: this.mapInvoiceSwapQuote(s) }))
@@ -438,6 +446,9 @@ export class Swaps {
                         throw new Error(`swap lockup recovery refused: ${recovered.error}`)
                     }
                     return
+                }
+                if (isBolt11InvoiceExpired(latest.invoice)) {
+                    throw new Error("swap quote invoice has expired; request a new quote")
                 }
                 const verified = await swapper.VerifySubmarineQuote({
                     paymentHashHex: latest.payment_hash,
@@ -795,7 +806,7 @@ export class Swaps {
         const serviceFee = getServiceFee(s.invoice_amount)
         return {
             swap_operation_id: s.swap_operation_id,
-            transaction_amount_sats: s.transaction_amount,
+            transaction_amount_sats: Math.max(0, s.transaction_amount - s.chain_fee_sats),
             invoice_amount_sats: s.invoice_amount,
             chain_fee_sats: s.chain_fee_sats,
             service_fee_sats: serviceFee,
@@ -809,9 +820,29 @@ export class Swaps {
 
     ListTxSwaps = async (appUserId: string, payments: UserInvoicePayment[], newOp: (p: UserInvoicePayment) => Types.UserOperation | undefined, getServiceFee: (amt: number) => number, source: SwapActorSource = 'user'): Promise<Types.TxSwapsList> => {
         assertSwapActor(appUserId, source)
+        let currentBlockHeight = 0
+        if (typeof this.lnd?.GetInfo === 'function') {
+            try {
+                const info = await this.lnd.GetInfo()
+                if (info.blockHeight > 0) {
+                    currentBlockHeight = info.blockHeight
+                }
+            } catch (err: any) {
+                this.log(ERROR, "failed to read block height before listing tx swaps", err?.message || err)
+            }
+        }
+        try {
+            await this.storage.paymentStorage.DeleteExpiredTransactionSwaps(currentBlockHeight)
+        } catch (err: any) {
+            this.log(ERROR, "failed to prune expired transaction swaps", err?.message || err)
+        }
         const completedSwaps = await this.storage.paymentStorage.ListCompletedTxSwaps(appUserId, payments)
         const pendingSwaps = await this.storage.paymentStorage.ListPendingTransactionSwaps(appUserId)
-        const quotes: Types.TxSwapOperation[] = pendingSwaps.map(s => ({ quote: this.mapTransactionSwapQuote(s, getServiceFee) }))
+        const quotes: Types.TxSwapOperation[] = pendingSwaps.map(s => ({
+            quote: this.mapTransactionSwapQuote(s, getServiceFee),
+            address_paid: s.address_paid || undefined,
+            tx_id: s.tx_id || undefined,
+        }))
         const swaps: Types.TxSwapOperation[] = completedSwaps.map(s => ({
             quote: this.mapTransactionSwapQuote(s.swap, getServiceFee),
             operation_payment: s.payment ? newOp(s.payment) : undefined,
@@ -952,6 +983,9 @@ export class Swaps {
             }
             const currentHeight = await this.trustedChainTip()
             return this.claimSavedTransactionSwap(txSwap, currentHeight)
+        }
+        if (!txSwap.paid_at_unix && isBolt11InvoiceExpired(txSwap.invoice)) {
+            throw new Error("swap quote invoice has expired; request a new quote")
         }
         const decoded = await this.lnd.DecodeInvoice(txSwap.invoice)
         const currentHeight = await this.trustedChainTip()

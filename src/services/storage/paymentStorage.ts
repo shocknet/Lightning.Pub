@@ -19,6 +19,9 @@ import { InvoiceSwap } from './entity/InvoiceSwap.js';
 import { InvoiceSwapFundingLock } from './entity/InvoiceSwapFundingLock.js';
 import { InvoiceSwapRow, isInvoiceSwapBackupRow, isTransactionSwapBackupRow, mapInvoiceSwapBackupRow, TransactionSwapRow, mapTransactionSwapBackupRow } from '../backup/segments.js';
 import { swapOwnerIds } from '../lnd/swaps/swapOwnership.js';
+import { isBolt11InvoiceExpired } from '../lnd/swaps/swapHelpers.js';
+import { MIN_SUBMARINE_TIMEOUT_BLOCKS } from '../lnd/swaps/submarineSwaps.js';
+import { MIN_REVERSE_TIMEOUT_BLOCKS } from '../lnd/swaps/reverseSwaps.js';
 import { getLogger } from '../helpers/logger.js';
 import { destPubkeyFromBolt11 } from '../helpers/paymentFailureReason.js';
 export type InboundOptionals = { product?: Product, callbackUrl?: string, expiry: number, expectedPayer?: User, linkedApplication?: Application, zapInfo?: ZapInfo, offerId?: string, payerData?: InvoicePayerData, rejectUnauthorized?: boolean, token?: string, blind?: boolean, clinkRequesterPub?: string, clinkRequesterEventId?: string }
@@ -890,14 +893,37 @@ export default class {
         }, txId)
     }
 
-    async DeleteExpiredTransactionSwaps(currentHeight: number, txId?: string) {
+    async DeleteExpiredTransactionSwaps(currentHeight: number, txId?: string, nowUnix = Math.floor(Date.now() / 1000)) {
         // Started reverse swaps keep their claim/refund keys even after timeout.
-        // Only never-started quotes (paid_at_unix = 0) may be deleted.
-        return this.dbs.Delete<TransactionSwap>('TransactionSwap', {
-            timeout_block_height: LessThan(currentHeight),
-            used: false,
-            paid_at_unix: 0,
-        }, txId)
+        // Only never-started quotes (paid_at_unix = 0, no claim/lockup) may be deleted.
+        const run = async (tx: string) => {
+            const candidates = await this.dbs.Find<TransactionSwap>('TransactionSwap', {
+                where: {
+                    used: false,
+                    paid_at_unix: 0,
+                    claim_tx_hex: "",
+                    lockup_tx_hex: "",
+                },
+            }, tx)
+            const minTimeoutHeight = currentHeight > 0 ? currentHeight + MIN_REVERSE_TIMEOUT_BLOCKS : 0
+            const expiredIds = candidates
+                .filter(swap =>
+                    (minTimeoutHeight > 0 && swap.timeout_block_height < minTimeoutHeight)
+                    || isBolt11InvoiceExpired(swap.invoice, nowUnix)
+                )
+                .map(swap => swap.swap_operation_id)
+            if (expiredIds.length === 0) {
+                return 0
+            }
+            return this.dbs.Delete<TransactionSwap>('TransactionSwap', {
+                swap_operation_id: In(expiredIds),
+                used: false,
+                paid_at_unix: 0,
+                claim_tx_hex: "",
+                lockup_tx_hex: "",
+            }, tx)
+        }
+        return txId ? run(txId) : this.dbs.Tx(tx => run(tx), 'delete expired transaction swaps')
     }
 
     async ListUnfinishedTransactionSwaps(txId?: string) {
@@ -1154,17 +1180,42 @@ export default class {
         return this.dbs.Delete<InvoiceSwap>('InvoiceSwap', { swap_operation_id: swapOperationId }, txId)
     }
 
-    async DeleteExpiredInvoiceSwaps(currentHeight: number, txId?: string) {
-        const expired = await this.dbs.Find<InvoiceSwap>('InvoiceSwap', {
-            where: { timeout_block_height: LessThan(currentHeight), used: false, tx_id: "" },
-        }, txId)
-        for (const swap of expired) {
-            await this.dbs.Delete<InvoiceSwapFundingLock>('InvoiceSwapFundingLock', {
-                payment_hash: swap.payment_hash,
-                swap_operation_id: swap.swap_operation_id,
-            }, txId)
+    async DeleteExpiredInvoiceSwaps(
+        currentHeight: number,
+        txId?: string,
+        nowUnix = Math.floor(Date.now() / 1000),
+        isActive?: (swapOperationId: string) => boolean,
+    ) {
+        const run = async (tx: string) => {
+            const candidates = await this.dbs.Find<InvoiceSwap>('InvoiceSwap', {
+                where: { used: false, tx_id: "" },
+            }, tx)
+            if (candidates.length === 0) {
+                return 0
+            }
+            const minTimeoutHeight = currentHeight > 0 ? currentHeight + MIN_SUBMARINE_TIMEOUT_BLOCKS : 0
+            const expired = candidates.filter(swap =>
+                !isActive?.(swap.swap_operation_id) && (
+                    (minTimeoutHeight > 0 && swap.timeout_block_height < minTimeoutHeight)
+                    || isBolt11InvoiceExpired(swap.invoice, nowUnix)
+                )
+            )
+            if (expired.length === 0) {
+                return 0
+            }
+            for (const swap of expired) {
+                await this.dbs.Delete<InvoiceSwapFundingLock>('InvoiceSwapFundingLock', {
+                    payment_hash: swap.payment_hash,
+                    swap_operation_id: swap.swap_operation_id,
+                }, tx)
+            }
+            return this.dbs.Delete<InvoiceSwap>('InvoiceSwap', {
+                swap_operation_id: In(expired.map(swap => swap.swap_operation_id)),
+                used: false,
+                tx_id: "",
+            }, tx)
         }
-        return this.dbs.Delete<InvoiceSwap>('InvoiceSwap', { timeout_block_height: LessThan(currentHeight), used: false, tx_id: "" }, txId)
+        return txId ? run(txId) : this.dbs.Tx(tx => run(tx), 'delete expired invoice swaps')
     }
 
     async ListCompletedInvoiceSwaps(appUserId: string, txId?: string) {

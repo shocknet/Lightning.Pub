@@ -216,7 +216,7 @@ export default class {
         // log("NewBlockHandler called", JSON.stringify({ height, skipMetrics }))
         this.storage.paymentStorage.DeleteExpiredTransactionSwaps(height)
             .catch(err => log(ERROR, "failed to delete expired transaction swaps", err.message || err))
-        this.storage.paymentStorage.DeleteExpiredInvoiceSwaps(height)
+        this.storage.paymentStorage.DeleteExpiredInvoiceSwaps(height, undefined, undefined, this.adminManager.swaps.isSwapActive)
             .catch(err => log(ERROR, "failed to delete expired invoice swaps", err.message || err))
         try {
             confirmed = await this.paymentManager.CheckNewlyConfirmedTxs()

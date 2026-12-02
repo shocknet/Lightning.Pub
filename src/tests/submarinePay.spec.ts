@@ -41,6 +41,8 @@ export default async (T: StorageTestBase) => {
     await testAdminResumeRecordsRootOpOnce(T)
     await testRetryRejectsMismatchedPersistedLockup(T)
     await testResumeDoesNotBroadcastMismatchedPersistedLockup(T)
+    await testExpiredInvoiceQuoteIsRejectedAndPruned(T)
+    await testExpiredAbandonedLockReclaimedWhileActivePreserved(T)
 }
 
 function dummyTxHex(tag: string, amount = LOCKUP_SATS) {
@@ -769,4 +771,84 @@ const testResumeDoesNotBroadcastMismatchedPersistedLockup = async (T: StorageTes
     swaps.Stop()
     await T.storage.paymentStorage.DeleteInvoiceSwap(saved.swap_operation_id)
     T.d('resume logged the mismatch and did not broadcast the substituted hex')
+}
+
+const EXPIRED_BOLT11 = 'lnbc10n1pj48ugqpp54w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w4sdq0v3jhxapdw3jhxaqnp4qvdcf32k0vfxgsyet5ldt246q4jaw8scx3sysx0lnstlt6w4m5rc72x6m7sqprhr5nu3977q5yuj78g7jckdq7f59xl49c4p9pupm8tmz6ddhexanqsj4qywvxqmmff4wnjwyqlxjd7y7fnrf55y0ygcwf7sqts06ap'
+
+const testExpiredInvoiceQuoteIsRejectedAndPruned = async (T: StorageTestBase) => {
+    T.d('starting expired submarine quotes are rejected on pay and pruned on list while funded swaps survive')
+    const userId = `sub-expired-${randomBytes(8).toString('hex')}`
+    const expiredInvoiceQuote = await T.storage.paymentStorage.AddInvoiceSwap(invoiceSwap(userId, {
+        payment_hash: randomBytes(32).toString('hex'),
+        invoice: EXPIRED_BOLT11,
+        timeout_block_height: 5 + 500,
+    }))
+    const tooCloseTimeoutQuote = await T.storage.paymentStorage.AddInvoiceSwap(invoiceSwap(userId, {
+        payment_hash: randomBytes(32).toString('hex'),
+        timeout_block_height: 5 + MIN_SUBMARINE_TIMEOUT_BLOCKS - 1,
+    }))
+    const liveQuote = await T.storage.paymentStorage.AddInvoiceSwap(invoiceSwap(userId, {
+        payment_hash: randomBytes(32).toString('hex'),
+        timeout_block_height: 5 + MIN_SUBMARINE_TIMEOUT_BLOCKS,
+    }))
+    const fundedSwap = await T.storage.paymentStorage.AddInvoiceSwap(invoiceSwap(userId, {
+        payment_hash: randomBytes(32).toString('hex'),
+        invoice: EXPIRED_BOLT11,
+        timeout_block_height: 1,
+    }))
+    T.expect(await T.storage.paymentStorage.SetInvoiceSwapTxId(fundedSwap.swap_operation_id, TX_A, 200, LOCKUP_A)).to.equal(1)
+
+    const { swaps } = makeSwaps(T)
+    let payCalled = false
+    let threw = false
+    try {
+        await swaps.PayInvoiceSwap(userId, expiredInvoiceQuote.swap_operation_id, undefined, async () => {
+            payCalled = true
+            return { txId: TX_B }
+        })
+    } catch (err: any) {
+        threw = true
+        T.expect(err.message).to.include('expired')
+    }
+    T.expect(threw).to.equal(true)
+    T.expect(payCalled).to.equal(false)
+
+    const listed = await swaps.ListInvoiceSwaps(userId)
+    T.expect(listed.swaps.map(s => s.quote.swap_operation_id).sort()).to.deep.equal(
+        [fundedSwap.swap_operation_id, liveQuote.swap_operation_id].sort()
+    )
+    T.expect(await T.storage.paymentStorage.GetInvoiceSwap(expiredInvoiceQuote.swap_operation_id, userId)).to.equal(null)
+    T.expect(await T.storage.paymentStorage.GetInvoiceSwap(tooCloseTimeoutQuote.swap_operation_id, userId)).to.equal(null)
+    await T.storage.paymentStorage.DeleteInvoiceSwap(liveQuote.swap_operation_id)
+    await T.storage.paymentStorage.DeleteInvoiceSwap(fundedSwap.swap_operation_id)
+    T.d('expired unpaid submarine quotes were rejected and deleted; live quote and funded swap remained')
+}
+
+const testExpiredAbandonedLockReclaimedWhileActivePreserved = async (T: StorageTestBase) => {
+    T.d('starting abandoned lock on expired quote is reclaimed while active funding is preserved')
+    const userId = `sub-lock-reclaim-${randomBytes(8).toString('hex')}`
+    const sharedHash = randomBytes(32).toString('hex')
+    const expiredQuote = await T.storage.paymentStorage.AddInvoiceSwap(invoiceSwap(userId, {
+        payment_hash: sharedHash,
+        timeout_block_height: 5 + MIN_SUBMARINE_TIMEOUT_BLOCKS - 1,
+    }))
+    const freshSibling = await T.storage.paymentStorage.AddInvoiceSwap(invoiceSwap(userId, {
+        payment_hash: sharedHash,
+        timeout_block_height: 5 + MIN_SUBMARINE_TIMEOUT_BLOCKS + 50,
+    }))
+    await T.storage.paymentStorage.ReserveInvoiceSwapFunding(expiredQuote.swap_operation_id, sharedHash)
+
+    // While active in-process, cleanup preserves the row and its lock
+    const { swaps } = makeSwaps(T)
+    swaps.waitingSwaps[expiredQuote.swap_operation_id] = true
+    const duringActive = await swaps.ListInvoiceSwaps(userId)
+    T.expect(duringActive.swaps.map(s => s.quote.swap_operation_id)).to.deep.equal([expiredQuote.swap_operation_id])
+
+    // Once no longer active (abandoned after crash), cleanup reclaims lock + row so sibling is visible and reservable
+    delete swaps.waitingSwaps[expiredQuote.swap_operation_id]
+    const afterReclaim = await swaps.ListInvoiceSwaps(userId)
+    T.expect(afterReclaim.swaps.map(s => s.quote.swap_operation_id)).to.deep.equal([freshSibling.swap_operation_id])
+    await T.storage.paymentStorage.ReserveInvoiceSwapFunding(freshSibling.swap_operation_id, sharedHash)
+    await T.storage.paymentStorage.DeleteInvoiceSwap(freshSibling.swap_operation_id)
+    T.d('abandoned lock was reclaimed atomically and sibling quote became reservable')
 }

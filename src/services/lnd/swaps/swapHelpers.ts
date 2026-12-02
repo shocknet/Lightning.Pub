@@ -3,9 +3,42 @@ import { Network, Transaction } from 'bitcoinjs-lib';
 import {
     Networks, OutputType, Scripts,
 } from 'boltz-core';
+import { decode as decodeBolt11 } from 'light-bolt11-decoder';
 import { PubLogger, ERROR } from '../../helpers/logger.js';
 import { isNonNegativeIndex, isNonNegativeSats, isPositiveSats } from '../../helpers/sats.js';
 import { BTCNetwork } from '../../main/settings.js';
+
+const DEFAULT_BOLT11_EXPIRY_SECONDS = 3600
+
+/** Returns the BOLT11 expiration timestamp in unix seconds, or undefined if unreadable. */
+export const bolt11ExpiresAtUnix = (invoice: string): number | undefined => {
+    if (!invoice) {
+        return undefined
+    }
+    try {
+        const decoded = decodeBolt11(invoice)
+        let timestamp: number | undefined
+        let expiry = DEFAULT_BOLT11_EXPIRY_SECONDS
+        for (const section of decoded.sections) {
+            if (section.name === 'timestamp' && typeof section.value === 'number' && Number.isFinite(section.value)) {
+                timestamp = section.value
+            } else if (section.name === 'expiry' && typeof section.value === 'number' && Number.isFinite(section.value)) {
+                expiry = section.value
+            }
+        }
+        if (timestamp === undefined || timestamp <= 0 || expiry < 0) {
+            return undefined
+        }
+        return timestamp + expiry
+    } catch {
+        return undefined
+    }
+}
+
+export const isBolt11InvoiceExpired = (invoice: string, nowUnix = Math.floor(Date.now() / 1000)): boolean => {
+    const expiresAt = bolt11ExpiresAtUnix(invoice)
+    return expiresAt !== undefined && expiresAt <= nowUnix
+}
 
 /** Bound every provider HTTP call so a hung peer cannot stall refund/claim fallback. */
 export const SWAP_PROVIDER_HTTP_TIMEOUT_MS = 10_000

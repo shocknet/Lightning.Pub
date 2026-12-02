@@ -221,6 +221,10 @@ const testExpiredCleanupKeepsStartedReverseSwaps = async (T: StorageTestBase) =>
     T.d('starting expired reverse-swap cleanup keeps started operations')
     const userId = `rev-clean-${randomBytes(8).toString('hex')}`
     const quote = await T.storage.paymentStorage.AddTransactionSwap(requiredSwap(userId))
+    const expiredBolt11Quote = await T.storage.paymentStorage.AddTransactionSwap(requiredSwap(userId, {
+        timeout_block_height: 920_000 + 500,
+        invoice: 'lnbc10n1pj48ugqpp54w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w4sdq0v3jhxapdw3jhxaqnp4qvdcf32k0vfxgsyet5ldt246q4jaw8scx3sysx0lnstlt6w4m5rc72x6m7sqprhr5nu3977q5yuj78g7jckdq7f59xl49c4p9pupm8tmz6ddhexanqsj4qywvxqmmff4wnjwyqlxjd7y7fnrf55y0ygcwf7sqts06ap',
+    }))
     const started = await T.storage.paymentStorage.AddTransactionSwap(requiredSwap(userId, {
         paid_at_unix: 1,
         address_paid: DEST,
@@ -230,9 +234,23 @@ const testExpiredCleanupKeepsStartedReverseSwaps = async (T: StorageTestBase) =>
     const leftover = await T.storage.paymentStorage.ListPendingTransactionSwaps(userId)
     T.expect(leftover.map(s => s.swap_operation_id)).to.deep.equal([started.swap_operation_id])
     T.expect(leftover[0].ephemeral_private_key).to.equal(started.ephemeral_private_key)
+    const { swaps } = makeSwaps(T)
+    const listed = await swaps.ListTxSwaps(userId, [], () => undefined, () => 0)
+    T.expect(listed.swaps.length).to.equal(1)
+    T.expect(listed.swaps[0].address_paid).to.equal(DEST)
+    T.expect(listed.swaps[0].quote.transaction_amount_sats).to.equal(800)
+
+    // Stored history remains readable even if LND GetInfo fails
+    swaps.SetLnd({
+        GetInfo: async () => { throw new Error('lnd restarting') },
+    } as any)
+    const listedOffline = await swaps.ListTxSwaps(userId, [], () => undefined, () => 0)
+    T.expect(listedOffline.swaps.map(s => s.quote.swap_operation_id)).to.deep.equal([started.swap_operation_id])
+
     const unfinished = await T.storage.paymentStorage.ListUnfinishedTransactionSwaps()
     T.expect(unfinished.some(s => s.swap_operation_id === started.swap_operation_id)).to.equal(true)
     T.expect(unfinished.some(s => s.swap_operation_id === quote.swap_operation_id)).to.equal(false)
+    T.expect(unfinished.some(s => s.swap_operation_id === expiredBolt11Quote.swap_operation_id)).to.equal(false)
     await T.storage.paymentStorage.DeleteTransactionSwap(started.swap_operation_id)
     T.d('never-started quotes are deleted; started reverse swaps keep their keys')
 }
