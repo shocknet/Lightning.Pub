@@ -78,6 +78,22 @@ const testSwapBackupFilters = (T: StorageTestBase) => {
     T.expect(isTransactionSwapBackupRow({ paid_at_unix: 1 })).to.equal(true)
     T.expect(isTransactionSwapBackupRow({ paid_at_unix: 1, tx_id: 'dd' })).to.equal(true)
 
+    const stagedInvoiceSwap = generateInvoiceSwapRow(1)
+    stagedInvoiceSwap.lockup_broadcast_attempted = false
+    stagedInvoiceSwap.lockup_broadcast_accepted = false
+    let decodedSub = decodeInvoiceSwapRow(encodeInvoiceSwapRow(stagedInvoiceSwap))
+    T.expect(decodedSub.lockup_broadcast_attempted).to.equal(false)
+    T.expect(decodedSub.lockup_broadcast_accepted).to.equal(false)
+    stagedInvoiceSwap.lockup_broadcast_attempted = true
+    stagedInvoiceSwap.lockup_broadcast_accepted = false
+    decodedSub = decodeInvoiceSwapRow(encodeInvoiceSwapRow(stagedInvoiceSwap))
+    T.expect(decodedSub.lockup_broadcast_attempted).to.equal(true)
+    T.expect(decodedSub.lockup_broadcast_accepted).to.equal(false)
+    stagedInvoiceSwap.lockup_broadcast_accepted = true
+    decodedSub = decodeInvoiceSwapRow(encodeInvoiceSwapRow(stagedInvoiceSwap))
+    T.expect(decodedSub.lockup_broadcast_attempted).to.equal(true)
+    T.expect(decodedSub.lockup_broadcast_accepted).to.equal(true)
+
     const unpublished = generateTransactionSwapRow(1)
     unpublished.claim_published = false
     unpublished.claim_broadcast_accepted = false
@@ -254,6 +270,8 @@ const generateInvoiceSwapRow = (base: number): InvoiceSwapRow => {
         failure_reason: '',
         tx_id: randomHex,
         lockup_tx_hex: '020000000001',
+        lockup_broadcast_attempted: true,
+        lockup_broadcast_accepted: true,
         refund_address: '',
         refund_at_unix: 0,
         refund_tx_id: '',

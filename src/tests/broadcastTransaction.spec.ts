@@ -1,5 +1,5 @@
 import { Transaction } from 'bitcoinjs-lib'
-import { broadcastPublishedTx, isAlreadyBroadcastError, rejectedClaimFeeFloor, type KnownTx } from '../services/lnd/publishError.js'
+import { broadcastPublishedTx, isAlreadyBroadcastError, isDefinitiveBroadcastRejection, rejectedClaimFeeFloor, type KnownTx } from '../services/lnd/publishError.js'
 import { StorageTestBase } from './testBase.js'
 
 export const ignore = false
@@ -81,16 +81,23 @@ const testBroadcastPublishedTx = async (T: StorageTestBase) => {
     )
     T.expect(mixedCaseConfirmed.txId).to.equal(expectedTxId)
 
-    await expectRejected(
-        T,
-        () => broadcastPublishedTx(txHex, async () => ({ publishError: 'insufficient fee' }), unconfirmed),
-        'insufficient fee',
-    )
-    await expectRejected(
-        T,
-        () => broadcastPublishedTx(txHex, async () => { throw new Error('min relay fee not met') }, unconfirmed),
-        'min relay fee not met',
-    )
+    let rpcRejectErr: unknown
+    try {
+        await broadcastPublishedTx(txHex, async () => ({ publishError: 'insufficient fee' }), unconfirmed)
+    } catch (err) {
+        rpcRejectErr = err
+    }
+    T.expect((rpcRejectErr as Error)?.message).to.equal('insufficient fee')
+    T.expect(isDefinitiveBroadcastRejection(rpcRejectErr)).to.equal(true)
+
+    let transportErr: unknown
+    try {
+        await broadcastPublishedTx(txHex, async () => { throw new Error('min relay fee not met') }, unconfirmed)
+    } catch (err) {
+        transportErr = err
+    }
+    T.expect((transportErr as Error)?.message).to.equal('min relay fee not met')
+    T.expect(isDefinitiveBroadcastRejection(transportErr)).to.equal(false)
     await expectRejected(
         T,
         () => broadcastPublishedTx(

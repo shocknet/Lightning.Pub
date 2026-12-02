@@ -842,9 +842,10 @@ type PayAddressResponse struct {
 	Txid         string `json:"txId"`
 }
 type PayAdminInvoiceSwapRequest struct {
-	No_claim          bool   `json:"no_claim"`
-	Sat_per_v_byte    int64  `json:"sat_per_v_byte"`
-	Swap_operation_id string `json:"swap_operation_id"`
+	No_claim          bool           `json:"no_claim"`
+	Sat_per_v_byte    int64          `json:"sat_per_v_byte"`
+	Swap_operation_id string         `json:"swap_operation_id"`
+	Utxo_selection    *UtxoSelection `json:"utxo_selection"`
 }
 type PayAdminTransactionSwapRequest struct {
 	Address           string `json:"address"`
@@ -1156,6 +1157,13 @@ type UsersInfo struct {
 	Negative_balance     int64 `json:"negative_balance"`
 	No_balance           int64 `json:"no_balance"`
 	Total                int64 `json:"total"`
+}
+type UtxoOutpoint struct {
+	Output_index int64  `json:"output_index"`
+	Txid         string `json:"txid"`
+}
+type UtxoSelection struct {
+	Outpoints []UtxoOutpoint `json:"outpoints"`
 }
 type WebRtcAnswer struct {
 	Answer string `json:"answer"`

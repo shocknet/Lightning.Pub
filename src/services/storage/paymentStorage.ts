@@ -967,6 +967,8 @@ export default class {
                     failure_reason: swap.failure_reason,
                     tx_id: swap.tx_id,
                     lockup_tx_hex: swap.lockup_tx_hex,
+                    lockup_broadcast_attempted: swap.lockup_broadcast_attempted ?? Boolean(swap.tx_id),
+                    lockup_broadcast_accepted: swap.lockup_broadcast_accepted ?? Boolean(swap.tx_id),
                     refund_address: swap.refund_address,
                     refund_at_unix: swap.refund_at_unix,
                     refund_tx_id: swap.refund_tx_id,
@@ -1113,12 +1115,23 @@ export default class {
         return this.dbs.Update<InvoiceSwap>('InvoiceSwap', { swap_operation_id: swapOperationId }, update, txId)
     }
 
-    async SetInvoiceSwapTxId(swapOperationId: string, chainTxId: string, chainFeeSats: number, lockupTxHex?: string, txId?: string) {
+    async SetInvoiceSwapTxId(
+        swapOperationId: string,
+        chainTxId: string,
+        chainFeeSats: number,
+        lockupTxHex?: string,
+        txId?: string,
+        options?: { broadcastAttempted?: boolean, broadcastAccepted?: boolean },
+    ) {
         const now = Math.floor(Date.now() / 1000)
+        const broadcastAttempted = options?.broadcastAttempted ?? true
+        const broadcastAccepted = options?.broadcastAccepted ?? broadcastAttempted
         const update: Partial<InvoiceSwap> = {
             tx_id: chainTxId,
             paid_at_unix: now,
             chain_fee_sats: chainFeeSats,
+            lockup_broadcast_attempted: broadcastAttempted,
+            lockup_broadcast_accepted: broadcastAccepted,
         }
         if (lockupTxHex) {
             update.lockup_tx_hex = lockupTxHex
@@ -1158,6 +1171,52 @@ export default class {
             return run(txId)
         }
         return this.dbs.Tx(tx => run(tx), 'set invoice swap tx id')
+    }
+
+    async MarkInvoiceSwapBroadcastAttempted(swapOperationId: string, chainTxId: string, txId?: string) {
+        return this.dbs.Update<InvoiceSwap>('InvoiceSwap', {
+            swap_operation_id: swapOperationId,
+            tx_id: chainTxId,
+        }, {
+            lockup_broadcast_attempted: true,
+        }, txId)
+    }
+
+    async ClearInvoiceSwapBroadcastAttempted(swapOperationId: string, chainTxId: string, txId?: string) {
+        return this.dbs.Update<InvoiceSwap>('InvoiceSwap', {
+            swap_operation_id: swapOperationId,
+            tx_id: chainTxId,
+            lockup_broadcast_accepted: false,
+        }, {
+            lockup_broadcast_attempted: false,
+        }, txId)
+    }
+
+    async MarkInvoiceSwapBroadcastAccepted(swapOperationId: string, chainTxId: string, txId?: string) {
+        return this.dbs.Update<InvoiceSwap>('InvoiceSwap', {
+            swap_operation_id: swapOperationId,
+            tx_id: chainTxId,
+        }, {
+            lockup_broadcast_attempted: true,
+            lockup_broadcast_accepted: true,
+        }, txId)
+    }
+
+    async ClearUnbroadcastInvoiceSwapFunding(swapOperationId: string, chainTxId: string, txId?: string) {
+        return this.dbs.Update<InvoiceSwap>('InvoiceSwap', {
+            swap_operation_id: swapOperationId,
+            tx_id: chainTxId,
+            used: false,
+            lockup_broadcast_attempted: false,
+            lockup_broadcast_accepted: false,
+        }, {
+            tx_id: "",
+            paid_at_unix: 0,
+            chain_fee_sats: 0,
+            lockup_tx_hex: "",
+            lockup_broadcast_attempted: false,
+            lockup_broadcast_accepted: false,
+        }, txId)
     }
 
     async FailInvoiceSwap(swapOperationId: string, failureReason: string, txId?: string) {

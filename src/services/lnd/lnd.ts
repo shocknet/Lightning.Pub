@@ -500,7 +500,13 @@ export default class {
      * Build and sign an on-chain payment without broadcasting.
      * UTXOs are locked by FundPsbt until publish or lease expiry.
      */
-    async CraftAddressPayment(address: string, amount: number, satPerVByte: number): Promise<{ txId: string, txHex: string, feeSats: number, inputSum: number, lockedUtxos: UtxoLease[] }> {
+    async CraftAddressPayment(
+        address: string,
+        amount: number,
+        satPerVByte: number,
+        outpoints: OutPoint[] = [],
+        fallbackInputSum?: number,
+    ): Promise<{ txId: string, txHex: string, feeSats: number, inputSum: number, lockedUtxos: UtxoLease[] }> {
         this.log(DEBUG, "Crafting address payment (no broadcast)")
         if (this.liquidProvider.getSettings().useOnlyLiquidityProvider) {
             throw new Error("Address payments not supported when USE_ONLY_LIQUIDITY_PROVIDER is enabled")
@@ -514,7 +520,7 @@ export default class {
             template: {
                 oneofKind: "raw",
                 raw: {
-                    inputs: [],
+                    inputs: outpoints,
                     outputs: { [address]: BigInt(amount) },
                 },
             },
@@ -529,22 +535,30 @@ export default class {
             lockExpirationSeconds: 0n,
         }, DeadLineMetadata())
 
-        const finalized = await this.walletKit.finalizePsbt({
-            fundedPsbt: funded.response.fundedPsbt,
-            account: "",
-        }, DeadLineMetadata())
+        try {
+            const finalized = await this.walletKit.finalizePsbt({
+                fundedPsbt: funded.response.fundedPsbt,
+                account: "",
+            }, DeadLineMetadata())
 
-        const txHex = Buffer.from(finalized.response.rawFinalTx).toString('hex')
-        const tx = Transaction.fromHex(txHex)
-        const txId = tx.getId()
-        const inputSum = funded.response.lockedUtxos.reduce((sum, u) => sum + Number(u.value), 0)
-        const outputSum = tx.outs.reduce((sum, o) => sum + o.value, 0)
-        const feeSats = inputSum - outputSum
-        if (feeSats < 0) {
-            throw new Error("crafted transaction has negative fee")
+            const txHex = Buffer.from(finalized.response.rawFinalTx).toString('hex')
+            const tx = Transaction.fromHex(txHex)
+            const txId = tx.getId()
+            const leasedInputSum = funded.response.lockedUtxos.reduce((sum, u) => sum + Number(u.value), 0)
+            const inputSum = leasedInputSum > 0
+                ? leasedInputSum
+                : (outpoints.length > 0 && fallbackInputSum !== undefined ? fallbackInputSum : leasedInputSum)
+            const outputSum = tx.outs.reduce((sum, o) => sum + o.value, 0)
+            const feeSats = inputSum - outputSum
+            if (feeSats < 0) {
+                throw new Error("crafted transaction has negative fee")
+            }
+            this.log(DEBUG, "Crafted address payment", { txId, feeSats, amount, inputCount: outpoints.length || tx.ins.length })
+            return { txId, txHex, feeSats, inputSum, lockedUtxos: funded.response.lockedUtxos }
+        } catch (err) {
+            await this.ReleaseLeases(funded.response.lockedUtxos)
+            throw err
         }
-        this.log(DEBUG, "Crafted address payment", { txId, feeSats, amount })
-        return { txId, txHex, feeSats, inputSum, lockedUtxos: funded.response.lockedUtxos }
     }
 
     async RequiredReserve(): Promise<number> {

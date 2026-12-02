@@ -654,6 +654,8 @@ export type InvoiceSwapRow = {
     failure_reason: string
     tx_id: string
     lockup_tx_hex: string
+    lockup_broadcast_attempted: boolean
+    lockup_broadcast_accepted: boolean
     refund_address: string
     refund_at_unix: number
     refund_tx_id: string
@@ -703,6 +705,8 @@ export const mapInvoiceSwapBackupRow = (swap: InvoiceSwap): InvoiceSwapRow => ({
     failure_reason: swap.failure_reason || '',
     tx_id: swap.tx_id || '',
     lockup_tx_hex: swap.lockup_tx_hex || '',
+    lockup_broadcast_attempted: !!swap.lockup_broadcast_attempted,
+    lockup_broadcast_accepted: !!swap.lockup_broadcast_accepted,
     refund_address: swap.refund_address || '',
     refund_at_unix: unixFromBackup(swap.refund_at_unix),
     refund_tx_id: swap.refund_tx_id || '',
@@ -740,11 +744,15 @@ export const encodeInvoiceSwapRow = (row: InvoiceSwapRow): Uint8Array => {
     putString(tlv, 27, row.refund_tx_id, true)
     putString(tlv, 28, row.service_url, true)
     putString(tlv, 29, row.refund_tx_hex, true)
+    tlv[30] = [boolToBytes(!!row.lockup_broadcast_attempted)]
+    tlv[31] = [boolToBytes(!!row.lockup_broadcast_accepted)]
     return encodeTLV(tlv)
 }
 
 export const decodeInvoiceSwapRow = (data: Uint8Array): InvoiceSwapRow => {
     const tlv = parseTLV(data)
+    const txId = tlvString(tlv, 23)
+    const attempted = tlv[30] !== undefined ? tlvBool(tlv, 30) : Boolean(txId)
     return {
         swap_operation_id: tlvString(tlv, 2),
         app_user_id: tlvString(tlv, 3),
@@ -767,8 +775,11 @@ export const decodeInvoiceSwapRow = (data: Uint8Array): InvoiceSwapRow => {
         paid_at_unix: tlvNumber(tlv, 20),
         preimage: tlvString(tlv, 21),
         failure_reason: tlvString(tlv, 22),
-        tx_id: tlvString(tlv, 23),
+        tx_id: txId,
         lockup_tx_hex: tlvString(tlv, 24),
+        // Older backups without tags 30/31 may have already broadcast a persisted tx_id.
+        lockup_broadcast_attempted: attempted,
+        lockup_broadcast_accepted: tlv[31] !== undefined ? tlvBool(tlv, 31) : attempted,
         refund_address: tlvString(tlv, 25),
         refund_at_unix: tlvNumber(tlv, 26),
         refund_tx_id: tlvString(tlv, 27),

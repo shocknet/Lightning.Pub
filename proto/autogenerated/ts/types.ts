@@ -4944,14 +4944,16 @@ export type PayAdminInvoiceSwapRequest = {
     no_claim?: boolean
     sat_per_v_byte?: number
     swap_operation_id: string
+    utxo_selection?: UtxoSelection
 }
-export type PayAdminInvoiceSwapRequestOptionalField = 'no_claim' | 'sat_per_v_byte'
-export const PayAdminInvoiceSwapRequestOptionalFields: PayAdminInvoiceSwapRequestOptionalField[] = ['no_claim', 'sat_per_v_byte']
+export type PayAdminInvoiceSwapRequestOptionalField = 'no_claim' | 'sat_per_v_byte' | 'utxo_selection'
+export const PayAdminInvoiceSwapRequestOptionalFields: PayAdminInvoiceSwapRequestOptionalField[] = ['no_claim', 'sat_per_v_byte', 'utxo_selection']
 export type PayAdminInvoiceSwapRequestOptions = OptionsBaseMessage & {
     checkOptionalsAreSet?: PayAdminInvoiceSwapRequestOptionalField[]
     no_claim_CustomCheck?: (v?: boolean) => boolean
     sat_per_v_byte_CustomCheck?: (v?: number) => boolean
     swap_operation_id_CustomCheck?: (v: string) => boolean
+    utxo_selection_Options?: UtxoSelectionOptions
 }
 export const PayAdminInvoiceSwapRequestValidate = (o?: PayAdminInvoiceSwapRequest, opts: PayAdminInvoiceSwapRequestOptions = {}, path: string = 'PayAdminInvoiceSwapRequest::root.'): Error | null => {
     if (opts.checkOptionalsAreSet && opts.allOptionalsAreSet) return new Error(path + ': only one of checkOptionalsAreSet or allOptionalNonDefault can be set for each message')
@@ -4965,6 +4967,12 @@ export const PayAdminInvoiceSwapRequestValidate = (o?: PayAdminInvoiceSwapReques
 
     if (typeof o.swap_operation_id !== 'string') return new Error(`${path}.swap_operation_id: is not a string`)
     if (opts.swap_operation_id_CustomCheck && !opts.swap_operation_id_CustomCheck(o.swap_operation_id)) return new Error(`${path}.swap_operation_id: custom check failed`)
+
+    if (typeof o.utxo_selection === 'object' || opts.allOptionalsAreSet || opts.checkOptionalsAreSet?.includes('utxo_selection')) {
+        const utxo_selectionErr = UtxoSelectionValidate(o.utxo_selection, opts.utxo_selection_Options, `${path}.utxo_selection`)
+        if (utxo_selectionErr !== null) return utxo_selectionErr
+    }
+    
 
     return null
 }
@@ -6800,6 +6808,52 @@ export const UsersInfoValidate = (o?: UsersInfo, opts: UsersInfoOptions = {}, pa
 
     if (typeof o.total !== 'number') return new Error(`${path}.total: is not a number`)
     if (opts.total_CustomCheck && !opts.total_CustomCheck(o.total)) return new Error(`${path}.total: custom check failed`)
+
+    return null
+}
+
+export type UtxoOutpoint = {
+    output_index: number
+    txid: string
+}
+export const UtxoOutpointOptionalFields: [] = []
+export type UtxoOutpointOptions = OptionsBaseMessage & {
+    checkOptionalsAreSet?: []
+    output_index_CustomCheck?: (v: number) => boolean
+    txid_CustomCheck?: (v: string) => boolean
+}
+export const UtxoOutpointValidate = (o?: UtxoOutpoint, opts: UtxoOutpointOptions = {}, path: string = 'UtxoOutpoint::root.'): Error | null => {
+    if (opts.checkOptionalsAreSet && opts.allOptionalsAreSet) return new Error(path + ': only one of checkOptionalsAreSet or allOptionalNonDefault can be set for each message')
+    if (typeof o !== 'object' || o === null) return new Error(path + ': object is not an instance of an object or is null')
+
+    if (typeof o.output_index !== 'number') return new Error(`${path}.output_index: is not a number`)
+    if (opts.output_index_CustomCheck && !opts.output_index_CustomCheck(o.output_index)) return new Error(`${path}.output_index: custom check failed`)
+
+    if (typeof o.txid !== 'string') return new Error(`${path}.txid: is not a string`)
+    if (opts.txid_CustomCheck && !opts.txid_CustomCheck(o.txid)) return new Error(`${path}.txid: custom check failed`)
+
+    return null
+}
+
+export type UtxoSelection = {
+    outpoints: UtxoOutpoint[]
+}
+export const UtxoSelectionOptionalFields: [] = []
+export type UtxoSelectionOptions = OptionsBaseMessage & {
+    checkOptionalsAreSet?: []
+    outpoints_ItemOptions?: UtxoOutpointOptions
+    outpoints_CustomCheck?: (v: UtxoOutpoint[]) => boolean
+}
+export const UtxoSelectionValidate = (o?: UtxoSelection, opts: UtxoSelectionOptions = {}, path: string = 'UtxoSelection::root.'): Error | null => {
+    if (opts.checkOptionalsAreSet && opts.allOptionalsAreSet) return new Error(path + ': only one of checkOptionalsAreSet or allOptionalNonDefault can be set for each message')
+    if (typeof o !== 'object' || o === null) return new Error(path + ': object is not an instance of an object or is null')
+
+    if (!Array.isArray(o.outpoints)) return new Error(`${path}.outpoints: is not an array`)
+    for (let index = 0; index < o.outpoints.length; index++) {
+        const outpointsErr = UtxoOutpointValidate(o.outpoints[index], opts.outpoints_ItemOptions, `${path}.outpoints[${index}]`)
+        if (outpointsErr !== null) return outpointsErr
+    }
+    if (opts.outpoints_CustomCheck && !opts.outpoints_CustomCheck(o.outpoints)) return new Error(`${path}.outpoints: custom check failed`)
 
     return null
 }

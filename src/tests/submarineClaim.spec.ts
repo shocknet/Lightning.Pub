@@ -780,6 +780,8 @@ const insertFundedSwap = async (T: StorageTestBase, override: Partial<InvoiceSwa
         service_url: 'http://mock-boltz',
         tx_id: lockup.getId(),
         lockup_tx_hex: lockup.toHex(),
+        lockup_broadcast_attempted: true,
+        lockup_broadcast_accepted: true,
         ...override,
     })
 }

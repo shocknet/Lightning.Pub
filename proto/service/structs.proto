@@ -1214,10 +1214,20 @@ message RefundAdminInvoiceSwapRequest {
     int64 sat_per_v_byte = 2;
 }
 
+message UtxoOutpoint {
+    string txid = 1;
+    int64 output_index = 2;
+}
+
+message UtxoSelection {
+    repeated UtxoOutpoint outpoints = 1;
+}
+
 message PayAdminInvoiceSwapRequest {
     string swap_operation_id = 1;
     optional int64 sat_per_v_byte = 2;
     optional bool no_claim = 3;
+    optional UtxoSelection utxo_selection = 4;
 }
 
 message AdminInvoiceSwapResponse {

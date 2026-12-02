@@ -4,6 +4,8 @@ import { Swaps } from '../services/lnd/swaps/swaps.js'
 import { ADMIN_SWAP_ACTOR, ADMIN_SWAP_OWNER_ID } from '../services/lnd/swaps/swapOwnership.js'
 import { checkSubmarineTimeout, MIN_SUBMARINE_TIMEOUT_BLOCKS, SubmarineSwaps } from '../services/lnd/swaps/submarineSwaps.js'
 import { getNetwork } from '../services/lnd/swaps/swapHelpers.js'
+import { decodeInvoiceSwapRow, encodeInvoiceSwapRow, mapInvoiceSwapBackupRow } from '../services/backup/segments.js'
+import { PublishRejectedError } from '../services/lnd/publishError.js'
 import { StorageTestBase } from './testBase.js'
 
 export const ignore = false
@@ -43,6 +45,12 @@ export default async (T: StorageTestBase) => {
     await testResumeDoesNotBroadcastMismatchedPersistedLockup(T)
     await testExpiredInvoiceQuoteIsRejectedAndPruned(T)
     await testExpiredAbandonedLockReclaimedWhileActivePreserved(T)
+    await testRetryRejectsDifferentUtxoSelectionButAllowsMatchingOrOmitted(T)
+    await testFreshnessRecheckAndPendingRefundListing(T)
+    await testStagedUnbroadcastSwapDoesNotBroadcastAfterExpiryOnResumeOrRetry(T)
+    await testClockAdvanceDuringTipLookupIsRejectedBeforeBroadcast(T)
+    await testDefinitiveRejectionRequiresFreshQuoteOnRestartAndHidesTxId(T)
+    await testAmbiguousRpcFailureReconcilesWithLndBeforeRetry(T)
 }
 
 function dummyTxHex(tag: string, amount = LOCKUP_SATS) {
@@ -851,4 +859,443 @@ const testExpiredAbandonedLockReclaimedWhileActivePreserved = async (T: StorageT
     await T.storage.paymentStorage.ReserveInvoiceSwapFunding(freshSibling.swap_operation_id, sharedHash)
     await T.storage.paymentStorage.DeleteInvoiceSwap(freshSibling.swap_operation_id)
     T.d('abandoned lock was reclaimed atomically and sibling quote became reservable')
+}
+
+const testRetryRejectsDifferentUtxoSelectionButAllowsMatchingOrOmitted = async (T: StorageTestBase) => {
+    T.d('starting retry rejects differing coin selection while allowing matching or omitted selection')
+    const userId = `sub-retry-utxo-${randomBytes(8).toString('hex')}`
+    const row = await T.storage.paymentStorage.AddInvoiceSwap(invoiceSwap(userId))
+    await T.storage.paymentStorage.SetInvoiceSwapTxId(row.swap_operation_id, TX_A, 1_000, LOCKUP_A)
+
+    const savedOutpoint = `${'00'.repeat(31)}aa:0`
+    const differentOutpoint = `${'00'.repeat(31)}bb:0`
+    const { swaps, broadcasts } = makeSwaps(T)
+
+    let threw = false
+    try {
+        await swaps.PayInvoiceSwap(
+            userId,
+            row.swap_operation_id,
+            undefined,
+            async () => ({ txId: TX_B }),
+            'user',
+            [differentOutpoint],
+        )
+    } catch (err: any) {
+        threw = true
+        T.expect(err.message).to.include('different UTXOs')
+    }
+    T.expect(threw).to.equal(true)
+    T.expect(broadcasts.length).to.equal(0)
+
+    const matchedTxId = await swaps.PayInvoiceSwap(
+        userId,
+        row.swap_operation_id,
+        undefined,
+        async () => ({ txId: TX_B }),
+        'user',
+        [savedOutpoint.toUpperCase()],
+    )
+    T.expect(matchedTxId).to.equal(TX_A)
+    T.expect(broadcasts).to.deep.equal([LOCKUP_A])
+
+    // Re-test recovery when utxo_selection is omitted (reset in-memory waiting guard via fresh Swaps)
+    const { swaps: swaps2, broadcasts: broadcasts2 } = makeSwaps(T)
+    const omittedTxId = await swaps2.PayInvoiceSwap(
+        userId,
+        row.swap_operation_id,
+        undefined,
+        async () => ({ txId: TX_B }),
+        'user',
+        undefined,
+    )
+    T.expect(omittedTxId).to.equal(TX_A)
+    T.expect(broadcasts2).to.deep.equal([LOCKUP_A])
+
+    await T.storage.paymentStorage.DeleteInvoiceSwap(row.swap_operation_id)
+    T.d('retry rejected differing UTXO selection and republished on matching or omitted selection')
+}
+
+const testFreshnessRecheckAndPendingRefundListing = async (T: StorageTestBase) => {
+    T.d('starting freshness recheck and pending swap refund listing')
+    const userId = `sub-fresh-ref-${randomBytes(8).toString('hex')}`
+    const tooClose = await T.storage.paymentStorage.AddInvoiceSwap(invoiceSwap(userId, {
+        payment_hash: randomBytes(32).toString('hex'),
+        timeout_block_height: 5 + MIN_SUBMARINE_TIMEOUT_BLOCKS - 1,
+    }))
+    const live = await T.storage.paymentStorage.AddInvoiceSwap(invoiceSwap(userId, {
+        payment_hash: randomBytes(32).toString('hex'),
+        timeout_block_height: 5 + MIN_SUBMARINE_TIMEOUT_BLOCKS + 50,
+    }))
+    const pendingRefunded = await T.storage.paymentStorage.AddInvoiceSwap(invoiceSwap(userId, {
+        payment_hash: randomBytes(32).toString('hex'),
+        timeout_block_height: 5,
+    }))
+    T.expect(await T.storage.paymentStorage.SetInvoiceSwapTxId(pendingRefunded.swap_operation_id, TX_A, 1_000, LOCKUP_A)).to.equal(1)
+    await T.storage.paymentStorage.UpdateRefundInvoiceSwap(pendingRefunded.swap_operation_id, DEST, TX_B, LOCKUP_B)
+
+    const { swaps } = makeSwaps(T)
+    await swaps.VerifyUnfundedInvoiceSwapFreshness(userId, live.swap_operation_id)
+    let threw = false
+    try {
+        await swaps.VerifyUnfundedInvoiceSwapFreshness(userId, tooClose.swap_operation_id)
+    } catch (err: any) {
+        threw = true
+        T.expect(err.message).to.include('expired while waiting to fund')
+    }
+    T.expect(threw).to.equal(true)
+
+    // VerifyInvoiceSwapFreshnessForFirstBroadcast still rejects even after tx_id was saved pre-broadcast
+    T.expect(await T.storage.paymentStorage.SetInvoiceSwapTxId(tooClose.swap_operation_id, TX_A, 1_000, LOCKUP_A, undefined, { broadcastAttempted: false })).to.equal(1)
+    let threwAfterSave = false
+    try {
+        await swaps.VerifyInvoiceSwapFreshnessForFirstBroadcast(userId, tooClose.swap_operation_id)
+    } catch (err: any) {
+        threwAfterSave = true
+        T.expect(err.message).to.include('expired while waiting to fund')
+    }
+    T.expect(threwAfterSave).to.equal(true)
+    const cleared = await T.storage.paymentStorage.ClearUnbroadcastInvoiceSwapFunding(tooClose.swap_operation_id, TX_A)
+    T.expect(cleared).to.equal(1)
+    const reloaded = await T.storage.paymentStorage.GetInvoiceSwap(tooClose.swap_operation_id, userId)
+    T.expect(reloaded?.tx_id).to.equal('')
+    T.expect(reloaded?.lockup_tx_hex).to.equal('')
+
+    const listed = await swaps.ListInvoiceSwaps(userId)
+    const found = listed.swaps.find(s => s.quote.swap_operation_id === pendingRefunded.swap_operation_id)
+    T.expect(found?.refund_tx_id).to.equal(TX_B)
+    T.expect(found?.refund_address).to.equal(DEST)
+    T.expect(found?.refund_at_unix).to.be.greaterThan(0)
+
+    await T.storage.paymentStorage.DeleteInvoiceSwap(live.swap_operation_id)
+    await T.storage.paymentStorage.DeleteInvoiceSwap(pendingRefunded.swap_operation_id)
+    T.d('freshness recheck rejected too-close quote and ListInvoiceSwaps preserved pending refund metadata')
+}
+
+const testStagedUnbroadcastSwapDoesNotBroadcastAfterExpiryOnResumeOrRetry = async (T: StorageTestBase) => {
+    T.d('starting staged unbroadcast swap refuses to broadcast after expiry on resume, retry, or restore')
+    const userId = `sub-staged-exp-${randomBytes(8).toString('hex')}`
+    const tipHeight = 920_000
+    const row = await T.storage.paymentStorage.AddInvoiceSwap(invoiceSwap(userId, {
+        payment_hash: randomBytes(32).toString('hex'),
+        timeout_block_height: tipHeight + MIN_SUBMARINE_TIMEOUT_BLOCKS - 1, // 143 blocks left
+    }))
+    await deleteOtherUnfinished(T, row.swap_operation_id)
+    T.expect(await T.storage.paymentStorage.SetInvoiceSwapTxId(
+        row.swap_operation_id,
+        TX_A,
+        200,
+        LOCKUP_A,
+        undefined,
+        { broadcastAttempted: false },
+    )).to.equal(1)
+
+    // Verify backup TLV round-trip AND RestoreInvoiceSwaps preserve lockup_broadcast_attempted=false
+    const staged = await T.storage.paymentStorage.GetInvoiceSwap(row.swap_operation_id, userId)
+    T.expect(staged?.lockup_broadcast_attempted).to.equal(false)
+    const decoded = decodeInvoiceSwapRow(encodeInvoiceSwapRow(mapInvoiceSwapBackupRow(staged!)))
+    T.expect(decoded.lockup_broadcast_attempted).to.equal(false)
+    await T.storage.paymentStorage.DeleteInvoiceSwap(row.swap_operation_id)
+    await T.storage.StartTransaction(async (restoreTx) => {
+        await T.storage.paymentStorage.RestoreInvoiceSwaps([decoded], restoreTx)
+    }, 'restore staged invoice swap')
+    const restored = await T.storage.paymentStorage.GetInvoiceSwap(row.swap_operation_id, userId)
+    T.expect(restored?.lockup_broadcast_attempted).to.equal(false)
+
+    // Fresh Swaps instance after restart/restore must NOT broadcast expired staged lockup
+    const { swaps, broadcasts } = makeSwaps(T)
+    swaps.SetLnd({
+        GetInfo: async () => ({ syncedToChain: true, blockHeight: tipHeight }),
+        BroadcastTransaction: async (txHex: string) => {
+            broadcasts.push(txHex)
+            return { txId: Transaction.fromHex(txHex).getId() }
+        },
+    } as any)
+    await swaps.ResumeInvoiceSwaps()
+    await new Promise(resolve => setTimeout(resolve, 25))
+    T.expect(broadcasts).to.deep.equal([])
+    const afterResume = await T.storage.paymentStorage.GetInvoiceSwap(row.swap_operation_id, userId)
+    T.expect(afterResume?.lockup_broadcast_attempted).to.equal(false)
+    T.expect(afterResume?.lockup_broadcast_accepted).to.equal(false)
+
+    // ListInvoiceSwaps must NOT expose staged-only tx_id so Wallet2 does not render Paid - Pending
+    const listedStaged = await swaps.ListInvoiceSwaps(userId)
+    const stagedListed = listedStaged.swaps.find(s => s.quote.swap_operation_id === row.swap_operation_id)
+    T.expect(stagedListed?.quote.tx_id).to.equal('')
+    T.expect(stagedListed?.quote.paid_at_unix).to.equal(0)
+
+    // Explicit retry via PayInvoiceSwap must also reject without broadcasting
+    let retryErr = ''
+    try {
+        await swaps.PayInvoiceSwap(userId, row.swap_operation_id, undefined, async () => ({ txId: TX_B }))
+    } catch (err: any) {
+        retryErr = err.message || String(err)
+    }
+    T.expect(retryErr).to.include('expired while waiting to fund')
+    T.expect(broadcasts).to.deep.equal([])
+
+    // Failed backup flush during resume of a live staged swap must keep lockup_broadcast_attempted=false
+    const liveRow = await T.storage.paymentStorage.AddInvoiceSwap(invoiceSwap(userId, {
+        payment_hash: randomBytes(32).toString('hex'),
+        timeout_block_height: tipHeight + MIN_SUBMARINE_TIMEOUT_BLOCKS,
+    }))
+    await T.storage.paymentStorage.DeleteInvoiceSwap(row.swap_operation_id)
+    T.expect(await T.storage.paymentStorage.SetInvoiceSwapTxId(
+        liveRow.swap_operation_id,
+        TX_A,
+        200,
+        LOCKUP_A,
+        undefined,
+        { broadcastAttempted: false },
+    )).to.equal(1)
+    const { swaps: flushSwaps, broadcasts: flushBroadcasts } = makeSwaps(T)
+    flushSwaps.SetLnd({
+        GetInfo: async () => ({ syncedToChain: true, blockHeight: tipHeight }),
+        BroadcastTransaction: async (txHex: string) => {
+            flushBroadcasts.push(txHex)
+            return { txId: Transaction.fromHex(txHex).getId() }
+        },
+    } as any)
+    flushSwaps.SetBackupManager({
+        notifyBackupTable: async () => { },
+        flushTablesNow: async () => { throw new Error('backup dest down') },
+    } as any)
+    await flushSwaps.ResumeInvoiceSwaps()
+    await new Promise(resolve => setTimeout(resolve, 25))
+    T.expect(flushBroadcasts).to.deep.equal([])
+    const afterFailedFlush = await T.storage.paymentStorage.GetInvoiceSwap(liveRow.swap_operation_id, userId)
+    T.expect(afterFailedFlush?.lockup_broadcast_attempted).to.equal(false)
+
+    await T.storage.paymentStorage.DeleteInvoiceSwap(liveRow.swap_operation_id)
+    T.d('staged unbroadcast swap did not broadcast after expiry on resume, retry, or restore, and failed flush kept staged state')
+}
+
+const testClockAdvanceDuringTipLookupIsRejectedBeforeBroadcast = async (T: StorageTestBase) => {
+    T.d('starting BOLT11 expiry checked after tip lookup rejects invoice expiring during LND RPC')
+    const userId = `sub-clock-race-${randomBytes(8).toString('hex')}`
+    const row = await T.storage.paymentStorage.AddInvoiceSwap(invoiceSwap(userId, {
+        payment_hash: randomBytes(32).toString('hex'),
+        invoice: 'lnbc10n1pj48ugqpp54w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w4sdq0v3jhxapdw3jhxaqnp4qvdcf32k0vfxgsyet5ldt246q4jaw8scx3sysx0lnstlt6w4m5rc72x6m7sqprhr5nu3977q5yuj78g7jckdq7f59xl49c4p9pupm8tmz6ddhexanqsj4qywvxqmmff4wnjwyqlxjd7y7fnrf55y0ygcwf7sqts06ap',
+        timeout_block_height: 920_500,
+    }))
+    const { swaps } = makeSwaps(T)
+    const realNow = Date.now
+    let fakeNowMs = 1_700_000_000_000 // before invoice timestamp (not yet expired)
+    Date.now = () => fakeNowMs
+    swaps.SetLnd({
+        GetInfo: async () => {
+            // Advance clock past invoice expiry DURING the LND GetInfo RPC.
+            fakeNowMs = 1_900_000_000_000
+            return { syncedToChain: true, blockHeight: 920_000 }
+        },
+    } as any)
+    try {
+        let errMsg = ''
+        try {
+            await swaps.VerifyInvoiceSwapFreshnessForFirstBroadcast(userId, row.swap_operation_id)
+        } catch (err: any) {
+            errMsg = err.message || String(err)
+        }
+        T.expect(errMsg).to.equal('swap quote invoice has expired; request a new quote')
+    } finally {
+        Date.now = realNow
+        await T.storage.paymentStorage.DeleteInvoiceSwap(row.swap_operation_id)
+    }
+    T.d('BOLT11 expiry advancing during GetInfo was rejected before broadcast')
+}
+
+const testDefinitiveRejectionRequiresFreshQuoteOnRestartAndHidesTxId = async (T: StorageTestBase) => {
+    T.d('starting definitive LND rejection still requires fresh quote on restart and hides unbroadcast txid')
+    const userId = `sub-def-rej-${randomBytes(8).toString('hex')}`
+    const tip = { height: 920_000 }
+    const row = await T.storage.paymentStorage.AddInvoiceSwap(invoiceSwap(userId, {
+        payment_hash: randomBytes(32).toString('hex'),
+        timeout_block_height: tip.height + MIN_SUBMARINE_TIMEOUT_BLOCKS, // fresh at 920_000, expired at 920_001
+    }))
+    await deleteOtherUnfinished(T, row.swap_operation_id)
+    T.expect(await T.storage.paymentStorage.SetInvoiceSwapTxId(
+        row.swap_operation_id,
+        TX_A,
+        200,
+        LOCKUP_A,
+        undefined,
+        { broadcastAttempted: false },
+    )).to.equal(1)
+
+    // First submission hits a definitive LND rejection (PublishRejectedError)
+    const { swaps: firstSwaps } = makeSwaps(T)
+    firstSwaps.SetLnd({
+        GetInfo: async () => ({ syncedToChain: true, blockHeight: tip.height }),
+        BroadcastTransaction: async () => {
+            throw new PublishRejectedError('min relay fee not met')
+        },
+    } as any)
+    let firstErr = ''
+    try {
+        await firstSwaps.PayInvoiceSwap(userId, row.swap_operation_id, undefined, async () => ({ txId: TX_B }))
+    } catch (err: any) {
+        firstErr = err.message || String(err)
+    }
+    T.expect(firstErr).to.equal('min relay fee not met')
+
+    const afterReject = await T.storage.paymentStorage.GetInvoiceSwap(row.swap_operation_id, userId)
+    T.expect(afterReject?.lockup_broadcast_attempted).to.equal(false)
+    T.expect(afterReject?.lockup_broadcast_accepted).to.equal(false)
+
+    // Advance chain so only 143 blocks remain, then restart with a fresh Swaps instance
+    tip.height = 920_001
+    const { swaps: restartedSwaps, broadcasts } = makeSwaps(T)
+    restartedSwaps.SetLnd({
+        GetInfo: async () => ({ syncedToChain: true, blockHeight: tip.height }),
+        BroadcastTransaction: async (txHex: string) => {
+            broadcasts.push(txHex)
+            return { txId: Transaction.fromHex(txHex).getId() }
+        },
+    } as any)
+    await restartedSwaps.ResumeInvoiceSwaps()
+    await new Promise(resolve => setTimeout(resolve, 25))
+    T.expect(broadcasts).to.deep.equal([])
+
+    let retryErr = ''
+    try {
+        await restartedSwaps.PayInvoiceSwap(userId, row.swap_operation_id, undefined, async () => ({ txId: TX_B }))
+    } catch (err: any) {
+        retryErr = err.message || String(err)
+    }
+    T.expect(retryErr).to.include('expired while waiting to fund')
+    T.expect(broadcasts).to.deep.equal([])
+
+    // ListInvoiceSwaps must NOT display the rejected unbroadcast tx_id as paid
+    const listed = await restartedSwaps.ListInvoiceSwaps(userId)
+    const found = listed.swaps.find(s => s.quote.swap_operation_id === row.swap_operation_id)
+    T.expect(found?.quote.tx_id).to.equal('')
+    T.expect(found?.quote.paid_at_unix).to.equal(0)
+
+    await T.storage.paymentStorage.DeleteInvoiceSwap(row.swap_operation_id)
+    T.d('definitive rejection cleared attempted state, refused expired restart/retry, and hid unbroadcast txid')
+}
+
+const testAmbiguousRpcFailureReconcilesWithLndBeforeRetry = async (T: StorageTestBase) => {
+    T.d('starting ambiguous RPC failure reconciles with LND before retry or restart')
+    const userId = `sub-ambig-${randomBytes(8).toString('hex')}`
+    const tipHeight = 920_000
+    const row = await T.storage.paymentStorage.AddInvoiceSwap(invoiceSwap(userId, {
+        payment_hash: randomBytes(32).toString('hex'),
+        timeout_block_height: tipHeight + MIN_SUBMARINE_TIMEOUT_BLOCKS - 1, // 143 blocks left
+    }))
+    await deleteOtherUnfinished(T, row.swap_operation_id)
+    // Simulate crash or ambiguous transport failure after marking broadcast_attempted=true, before acceptance
+    T.expect(await T.storage.paymentStorage.SetInvoiceSwapTxId(
+        row.swap_operation_id,
+        TX_A,
+        200,
+        LOCKUP_A,
+        undefined,
+        { broadcastAttempted: true, broadcastAccepted: false },
+    )).to.equal(1)
+
+    // 1. If GetTx fails with a transport or unrelated UNKNOWN error, Pub must NOT broadcast blindly
+    for (const lndErr of ['UNAVAILABLE: lnd restarting', 'UNKNOWN: wallet locked']) {
+        const { swaps: errSwaps, broadcasts: errBroadcasts } = makeSwaps(T)
+        errSwaps.SetLnd({
+            GetInfo: async () => ({ syncedToChain: true, blockHeight: tipHeight - 10 }), // even if fresh!
+            GetTx: async () => { throw new Error(lndErr) },
+            BroadcastTransaction: async (txHex: string) => {
+                errBroadcasts.push(txHex)
+                return { txId: Transaction.fromHex(txHex).getId() }
+            },
+        } as any)
+        let reconcileErr = ''
+        try {
+            await errSwaps.PayInvoiceSwap(userId, row.swap_operation_id, undefined, async () => ({ txId: TX_B }))
+        } catch (err: any) {
+            reconcileErr = err.message || String(err)
+        }
+        T.expect(reconcileErr).to.include('failed to reconcile attempted swap lockup with LND')
+        T.expect(errBroadcasts).to.deep.equal([])
+    }
+
+    // 2. If GetTx reports LND's missing-tx response or 0-conf while quote is expired (143 blocks left), refuse broadcast and hide txid
+    for (const mode of ['lnd_cannot_find', 'not_found', 'zero_conf'] as const) {
+        const { swaps: unconfSwaps, broadcasts: unconfBroadcasts } = makeSwaps(T)
+        unconfSwaps.SetLnd({
+            GetInfo: async () => ({ syncedToChain: true, blockHeight: tipHeight }),
+            GetTx: async () => {
+                if (mode === 'lnd_cannot_find') throw new Error(`UNKNOWN: can not find transaction: txid ${TX_A}`)
+                if (mode === 'not_found') throw new Error('unable to locate transaction')
+                return { txHash: TX_A, numConfirmations: 0 }
+            },
+            BroadcastTransaction: async (txHex: string) => {
+                unconfBroadcasts.push(txHex)
+                return { txId: Transaction.fromHex(txHex).getId() }
+            },
+        } as any)
+        await unconfSwaps.ResumeInvoiceSwaps()
+        await new Promise(resolve => setTimeout(resolve, 25))
+        T.expect(unconfBroadcasts).to.deep.equal([])
+
+        let expErr = ''
+        try {
+            await unconfSwaps.PayInvoiceSwap(userId, row.swap_operation_id, undefined, async () => ({ txId: TX_B }))
+        } catch (err: any) {
+            expErr = err.message || String(err)
+        }
+        T.expect(expErr).to.include('expired while waiting to fund')
+        T.expect(unconfBroadcasts).to.deep.equal([])
+
+        const listed = await unconfSwaps.ListInvoiceSwaps(userId)
+        const found = listed.swaps.find(s => s.quote.swap_operation_id === row.swap_operation_id)
+        T.expect(found?.quote.tx_id).to.equal('')
+        T.expect(found?.quote.paid_at_unix).to.equal(0)
+    }
+
+    // 2b. If GetTx reports LND's missing-tx response while quote is STILL FRESH, allow retry of the saved lockup
+    const freshRow = await T.storage.paymentStorage.AddInvoiceSwap(invoiceSwap(userId, {
+        payment_hash: randomBytes(32).toString('hex'),
+        timeout_block_height: tipHeight + MIN_SUBMARINE_TIMEOUT_BLOCKS, // 144 blocks left (fresh)
+    }))
+    T.expect(await T.storage.paymentStorage.SetInvoiceSwapTxId(
+        freshRow.swap_operation_id,
+        TX_A,
+        200,
+        LOCKUP_A,
+        undefined,
+        { broadcastAttempted: true, broadcastAccepted: false },
+    )).to.equal(1)
+    const { swaps: freshRetrySwaps, broadcasts: freshRetryBroadcasts } = makeSwaps(T)
+    freshRetrySwaps.SetLnd({
+        GetInfo: async () => ({ syncedToChain: true, blockHeight: tipHeight }),
+        GetTx: async () => { throw new Error(`UNKNOWN: can not find transaction: txid ${TX_A}`) },
+        BroadcastTransaction: async (txHex: string) => {
+            freshRetryBroadcasts.push(txHex)
+            return { txId: Transaction.fromHex(txHex).getId() }
+        },
+    } as any)
+    const retriedFreshTxId = await freshRetrySwaps.PayInvoiceSwap(userId, freshRow.swap_operation_id, undefined, async () => ({ txId: TX_B }))
+    T.expect(retriedFreshTxId).to.equal(TX_A)
+    T.expect(freshRetryBroadcasts).to.deep.equal([LOCKUP_A])
+    const afterFreshRetry = await T.storage.paymentStorage.GetInvoiceSwap(freshRow.swap_operation_id, userId)
+    T.expect(afterFreshRetry?.lockup_broadcast_accepted).to.equal(true)
+    await T.storage.paymentStorage.DeleteInvoiceSwap(freshRow.swap_operation_id)
+
+    // 3. If GetTx shows the tx confirmed on chain, promote lockup_broadcast_accepted=true, expose tx_id, and recover cleanly
+    const { swaps: confSwaps, broadcasts: confBroadcasts } = makeSwaps(T)
+    confSwaps.SetLnd({
+        GetInfo: async () => ({ syncedToChain: true, blockHeight: tipHeight }),
+        GetTx: async () => ({ txHash: TX_A, numConfirmations: 1 }),
+        BroadcastTransaction: async (txHex: string) => {
+            confBroadcasts.push(txHex)
+            return { txId: Transaction.fromHex(txHex).getId() }
+        },
+    } as any)
+    const recoveredTxId = await confSwaps.PayInvoiceSwap(userId, row.swap_operation_id, undefined, async () => ({ txId: TX_B }))
+    T.expect(recoveredTxId).to.equal(TX_A)
+    const promoted = await T.storage.paymentStorage.GetInvoiceSwap(row.swap_operation_id, userId)
+    T.expect(promoted?.lockup_broadcast_accepted).to.equal(true)
+    const listedConfirmed = await confSwaps.ListInvoiceSwaps(userId)
+    const confirmedFound = listedConfirmed.swaps.find(s => s.quote.swap_operation_id === row.swap_operation_id)
+    T.expect(confirmedFound?.quote.tx_id).to.equal(TX_A)
+
+    await T.storage.paymentStorage.DeleteInvoiceSwap(row.swap_operation_id)
+    T.d('ambiguous RPC failure reconciled with LND before retry, refused expired unconfirmed broadcast, and promoted confirmed lockup')
 }

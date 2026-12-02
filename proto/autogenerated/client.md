@@ -2016,6 +2016,7 @@ The nostr server will send back a message response, and inside the body there wi
   - __no_claim__: _boolean_ *this field is optional
   - __sat_per_v_byte__: _number_ *this field is optional
   - __swap_operation_id__: _string_
+  - __utxo_selection__: _[UtxoSelection](#UtxoSelection)_ *this field is optional
 
 ### PayAdminTransactionSwapRequest
   - __address__: _string_
@@ -2327,6 +2328,13 @@ The nostr server will send back a message response, and inside the body there wi
   - __negative_balance__: _number_
   - __no_balance__: _number_
   - __total__: _number_
+
+### UtxoOutpoint
+  - __output_index__: _number_
+  - __txid__: _string_
+
+### UtxoSelection
+  - __outpoints__: ARRAY of: _[UtxoOutpoint](#UtxoOutpoint)_
 
 ### WebRtcAnswer
   - __answer__: _string_ *this field is optional

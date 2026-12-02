@@ -47,6 +47,19 @@ export const rejectedClaimFeeFloor = (err: unknown, currentFee: number): number 
     }
 }
 
+export class PublishRejectedError extends Error {
+    readonly definitiveRejection = true
+
+    constructor(message: string) {
+        super(message)
+        this.name = 'PublishRejectedError'
+    }
+}
+
+export const isDefinitiveBroadcastRejection = (err: unknown): boolean =>
+    err instanceof PublishRejectedError
+    || (err as { definitiveRejection?: unknown } | null)?.definitiveRejection === true
+
 /**
  * Publish via `publish`, then return the locally computed txid.
  *
@@ -64,12 +77,14 @@ export const broadcastPublishedTx = async (
     const txId = Transaction.fromHex(txHex).getId()
 
     let publishErr: unknown
+    let rpcRejected = false
     try {
         const res = await publish()
         if (!res.publishError) {
             return { txId }
         }
-        publishErr = new Error(res.publishError)
+        rpcRejected = true
+        publishErr = new PublishRejectedError(res.publishError)
     } catch (err) {
         publishErr = err
     }
@@ -86,5 +101,5 @@ export const broadcastPublishedTx = async (
     if (isAlreadyBroadcastError(asError(publishErr).message)) {
         return { txId }
     }
-    throw asError(publishErr)
+    throw rpcRejected ? publishErr : asError(publishErr)
 }

@@ -3,6 +3,7 @@ import Main from '../main/index.js'
 import { isHttpsAvatarUrl } from '../helpers/httpsAvatarUrl.js'
 import { isNonNegativeIndex, isNonNegativeSats, isOptionalNonNegativeSats, isOptionalPositiveInteger, isOptionalPositiveSats, isPositiveConfs, isPositiveSats, isTcpPort } from '../helpers/sats.js'
 import { isValidLspThreshold, isValidNodeName, isValidOnchainConfSettings } from '../main/adminNodeSettings.js'
+import { isValidTxid } from '../main/adminManager.js'
 const isValidOnchainConfRequest = (req: Types.UpdateAdminOnchainConfSettingsRequest) =>
     isValidOnchainConfSettings({
         tier1LimitSats: req.tier1_limit_sats,
@@ -173,6 +174,13 @@ export default (mainHandler: Main): Types.ServerMethods => {
             const err = Types.PayAdminInvoiceSwapRequestValidate(req, {
                 swap_operation_id_CustomCheck: id => id !== '',
                 sat_per_v_byte_CustomCheck: isOptionalPositiveSats,
+                utxo_selection_Options: {
+                    outpoints_CustomCheck: outpoints => outpoints.length > 0,
+                    outpoints_ItemOptions: {
+                        txid_CustomCheck: isValidTxid,
+                        output_index_CustomCheck: isNonNegativeIndex,
+                    },
+                },
             })
             if (err != null) throw new Error(err.message)
             return mainHandler.adminManager.PayAdminInvoiceSwap(req)
