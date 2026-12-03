@@ -14,7 +14,7 @@ log() {
 
 SCRIPT_VERSION="0.3.4"
 REPO="shocknet/Lightning.Pub"
-BRANCH="dash2"
+BRANCH="master"
 
 cleanup() {
     log "Cleaning up temporary files..."
