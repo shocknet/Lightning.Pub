@@ -103,4 +103,20 @@ export class LiquidityStorage {
     async UpdateLatestCheckedHeight(providerType: 'lnd' | 'lnPub', pub: string, height: number) {
         return this.dbs.Update<TrackedProvider>('TrackedProvider', { provider_pubkey: pub, provider_type: providerType }, { latest_checked_height: height })
     }
+
+    async RetargetTrackedProviderPubkey(providerType: 'lnd' | 'lnPub', oldPub: string, newPub: string) {
+        if (!oldPub || !newPub || oldPub === newPub) {
+            return false
+        }
+        const existing = await this.GetTrackedProvider(providerType, oldPub)
+        if (!existing) {
+            return false
+        }
+        const collision = await this.GetTrackedProvider(providerType, newPub)
+        if (collision) {
+            throw new Error(`tracked provider ${providerType}:${newPub} already exists`)
+        }
+        await this.dbs.Update<TrackedProvider>('TrackedProvider', existing.serial_id, { provider_pubkey: newPub })
+        return true
+    }
 }

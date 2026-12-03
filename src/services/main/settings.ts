@@ -211,7 +211,7 @@ export const LoadLiquiditySettingsFromEnv = (dbEnv: Record<string, string | unde
     return { liquidityProviderPub, useOnlyLiquidityProvider, disableLiquidityProvider, providerRelayUrl }
 }
 
-const decodeNprofile = (nprofile: string) => {
+export const decodeNprofile = (nprofile: string) => {
     const decoded = nip19.decode(nprofile)
     if (decoded.type !== 'nprofile') {
         throw new Error("PROVIDER_NPROFILE must be a valid nprofile")
@@ -223,6 +223,16 @@ const decodeNprofile = (nprofile: string) => {
         throw new Error("PROVIDER_NPROFILE must contain at least one relay")
     }
     return { liquidityProviderPub: decoded.data.pubkey, providerRelayUrl: decoded.data.relays[0] }
+}
+
+export const encodeProviderNprofile = (pubkey: string, relayUrl: string) => {
+    if (!pubkey) {
+        throw new Error("PROVIDER_NPROFILE must contain a pubkey")
+    }
+    if (!relayUrl) {
+        throw new Error("PROVIDER_NPROFILE must contain at least one relay")
+    }
+    return nip19.nprofileEncode({ pubkey, relays: [relayUrl] })
 }
 
 export type SwapsSettings = {

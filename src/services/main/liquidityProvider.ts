@@ -483,9 +483,7 @@ export class LiquidityProvider {
     }
 
     syncAfterSettingsChange = () => {
-        if (!this.providerPubkey) {
-            this.providerPubkey = this.getSettings().liquidityProviderPub
-        }
+        this.providerPubkey = this.getSettings().liquidityProviderPub
         if (!this.usesExternalProvider() || !this.localPubkey) {
             return
         }

@@ -16,6 +16,7 @@ import { Swaps } from "../lnd/swaps/swaps.js"
 import { hasOngoingRecoveryCheckpoint, parseRestoreFlags, RestoreManager } from "../backup/restoreManager.js"
 import { BackupManager } from "../backup/backupManager.js"
 import { pickDefaultApp } from "./adminNodeSettings.js"
+import { rotateDefaultAppNostrKeys } from "./rotateApplicationKeys.js"
 export type AppData = {
     privateKey: string;
     publicKey: string;
@@ -168,6 +169,28 @@ export const initMainHandler = async (log: PubLogger, settingsManager: SettingsM
             return { privateKey: app.nostr_private_key, publicKey: app.nostr_public_key, appId: app.app_id, name: app.name }
         }
     }))
+    if (process.argv[2] === 'rotateNostrKeys') {
+        const rotated = await rotateDefaultAppNostrKeys({
+            storage: storageManager,
+            settings: settingsManager,
+            backupManager,
+            liquidityProvider: mainHandler.liquidityProvider,
+            log,
+        })
+        // Push the new identity before exit so a later restore cannot bring the old nsec back.
+        await backupManager.uploadAllTables()
+        log("rotateNostrKeys complete")
+        log("new pubkey:", rotated.publicKey)
+        log("new nprofile:", rotated.nprofile)
+        if (rotated.providerNprofile && rotated.providerNprofile !== rotated.nprofile) {
+            log("new PROVIDER_NPROFILE:", rotated.providerNprofile)
+        }
+        // LND subscriptions, wizard HTTP, and admin intervals would keep the process
+        // alive and hold the instance lock if we only returned.
+        await mainHandler.gracefulShutdown()
+        adminManager.Stop()
+        process.exit(0)
+    }
     // Every shard, including empty tables, so a newly enabled destination is restorable.
     // indexes is included only when both the address count and channel backup were snapshotted.
     await backupManager.uploadAllTables()

@@ -7,7 +7,8 @@ import {
     LoadNostrRelaySettingsFromEnv, LoadServiceSettingsFromEnv, LoadWatchdogSettingsFromEnv,
     LoadLndNodeSettingsFromEnv, LoadLndSettingsFromEnv, NostrRelaySettings, WatchdogSettings, SwapsSettings, LoadSwapsSettingsFromEnv,
     BackupSettings,
-    LoadBackupSettingsFromEnv
+    LoadBackupSettingsFromEnv,
+    decodeNprofile,
 
 } from "./settings.js"
 import { BackupManager } from "../backup/backupManager.js"
@@ -166,6 +167,25 @@ export default class SettingsManager {
         }
         await this.storage.settingsStorage.setDbEnvIFNeeded("DISABLE_LIQUIDITY_PROVIDER", disable ? "true" : "false")
         this.settings.liquiditySettings.disableLiquidityProvider = disable
+        void this.backupManager?.notifyBackupTable('admin_settings')
+        return true
+    }
+
+    async updateProviderNprofile(nprofile: string): Promise<boolean> {
+        if (!this.settings) {
+            throw new Error("Settings not initialized")
+        }
+        if (!!process.env.PROVIDER_NPROFILE) {
+            throw new Error("PROVIDER_NPROFILE is set in the environment and cannot be updated at runtime")
+        }
+        const { liquidityProviderPub, providerRelayUrl } = decodeNprofile(nprofile)
+        const current = this.settings.liquiditySettings
+        if (current.liquidityProviderPub === liquidityProviderPub && current.providerRelayUrl === providerRelayUrl) {
+            return false
+        }
+        await this.storage.settingsStorage.setDbEnvIFNeeded("PROVIDER_NPROFILE", nprofile)
+        current.liquidityProviderPub = liquidityProviderPub
+        current.providerRelayUrl = providerRelayUrl
         void this.backupManager?.notifyBackupTable('admin_settings')
         return true
     }

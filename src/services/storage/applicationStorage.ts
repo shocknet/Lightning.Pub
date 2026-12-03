@@ -95,6 +95,20 @@ export default class {
         return { privateKey: privString, publicKey: pub, appId: app.app_id, name: app.name }
     }
 
+    async RotateApplicationKeys(app: Application, txId?: string) {
+        if (!app.nostr_private_key || !app.nostr_public_key) {
+            throw new Error(`application ${app.name} has no nostr keys to rotate`)
+        }
+        const previousPublicKey = app.nostr_public_key
+        const priv = generateSecretKey()
+        const pub = getPublicKey(priv)
+        const privString = Buffer.from(priv).toString('hex')
+        await this.UpdateApplication(app, { nostr_private_key: privString, nostr_public_key: pub }, txId)
+        app.nostr_private_key = privString
+        app.nostr_public_key = pub
+        return { privateKey: privString, publicKey: pub, appId: app.app_id, name: app.name, previousPublicKey }
+    }
+
     async AddApplicationUser(application: Application, userIdentifier: string, balance: number, nostrPub?: string, opts?: { ownerOnlyClink?: boolean, txId?: string }) {
         if (isReservedAppUserIdentifier(userIdentifier)) {
             throw new Error("reserved user identifier")
