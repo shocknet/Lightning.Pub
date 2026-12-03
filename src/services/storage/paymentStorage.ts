@@ -234,6 +234,12 @@ export default class {
     async GetPaymentOwner(paymentRequest: string, txId?: string): Promise<UserInvoicePayment | null> {
         return this.dbs.FindOne<UserInvoicePayment>('UserInvoicePayment', { where: { invoice: paymentRequest } }, txId)
     }
+    async FindInvoicePaymentConflict(invoice: string): Promise<UserInvoicePayment | null> {
+        return this.dbs.FindOne<UserInvoicePayment>('UserInvoicePayment', {
+            where: { invoice: In([invoice.toLowerCase(), invoice.toUpperCase()]) },
+            order: { paid_at_unix: 'DESC' },
+        })
+    }
     async GetPaymentOwners(paymentRequests: string[], txId?: string): Promise<UserInvoicePayment[]> {
         if (paymentRequests.length === 0) {
             return []

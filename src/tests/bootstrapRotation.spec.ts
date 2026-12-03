@@ -5,6 +5,7 @@ import { LiquidityProvider } from "../services/main/liquidityProvider.js"
 import PaymentManager from "../services/main/paymentManager.js"
 import { LoadLiquiditySettingsFromEnv } from "../services/main/settings.js"
 import SettingsManager from "../services/main/settingsManager.js"
+import { InvoiceAlreadyPaidError } from "../services/main/invoicePaymentErrors.js"
 import type { StorageTestBase } from "./testBase.js"
 
 export const requires = "storage" as const
@@ -438,6 +439,8 @@ export default async ({ storage, d }: StorageTestBase) => {
                 process.off("unhandledRejection", onConnectUnhandled)
                 transientProvider.Stop()
             }
+
+            await testProviderInvoiceNotFoundHandling(storage, settings, wallet, pubkey, relay, pendingUser.user_id)
         } finally {
             storage.paymentStorage.GetPendingPayments = originalGetPending
             readyProvider.Stop()
@@ -450,5 +453,161 @@ export default async ({ storage, d }: StorageTestBase) => {
             if (value === undefined) delete process.env[key]
             else process.env[key] = value
         })
+    }
+}
+
+const testProviderInvoiceNotFoundHandling = async (
+    storage: StorageTestBase["storage"],
+    settings: SettingsManager,
+    wallet: Awaited<ReturnType<StorageTestBase["storage"]["applicationStorage"]["AddApplication"]>>,
+    providerPubkey: string,
+    relay: string,
+    userId: string,
+) => {
+    const provider = new LiquidityProvider(
+        () => ({ liquidityProviderPub: providerPubkey, providerRelayUrl: relay, disableLiquidityProvider: false, useOnlyLiquidityProvider: false }),
+        storage.utils,
+        async () => {},
+        async () => {},
+    )
+    provider.markProviderReady(1000)
+
+    const replies = new Map<string, Array<() => Promise<any>>>()
+    const callCounts = new Map<string, number>()
+    provider.GetPaymentState = async (invoice: string) => {
+        callCounts.set(invoice, (callCounts.get(invoice) || 0) + 1)
+        const queue = replies.get(invoice)
+        if (!queue || queue.length === 0) {
+            throw new Error("invoice not found")
+        }
+        const next = queue.length > 1 ? queue.shift()! : queue[0]
+        return next()
+    }
+
+    const pm = new PaymentManager(
+        storage,
+        {} as any,
+        { liquidProvider: provider } as any,
+        { Stop() {} } as any,
+        settings,
+        { rugPullTracker: {} } as any,
+        {} as any,
+        storage.utils,
+        async () => {},
+        async () => {},
+        { notifyBackupTable() {} } as any,
+        async () => {},
+    )
+    pm.providerRecoveryPollMs = 20
+
+    const originalGetPending = storage.paymentStorage.GetPendingPayments.bind(storage.paymentStorage)
+    try {
+        // 1. Two consecutive "invoice not found" responses stop polling without refunding
+        //    (provider backups omit payment history, so not-found does not prove non-settlement).
+        const missingRow = await storage.StartTransaction(tx =>
+            storage.paymentStorage.AddPendingExternalPayment(userId, "lnbc1missingonprovider", { payAmount: 35, serviceFee: 5, networkFee: 0 }, wallet, providerPubkey, tx),
+        )
+        const startBal = (await storage.userStorage.GetUser(userId)).balance_sats
+        storage.paymentStorage.GetPendingPayments = async () => [missingRow]
+        await pm.checkPaymentStatus()
+        assert.equal((await storage.userStorage.GetUser(userId)).balance_sats, startBal)
+        assert.equal(provider.recoveredPendingPayments[missingRow.invoice], undefined)
+
+        await new Promise(resolve => setTimeout(resolve, 60))
+        assert.equal((await storage.userStorage.GetUser(userId)).balance_sats, startBal)
+        const updatedMissing = await storage.paymentStorage.GetPaymentOwner(missingRow.invoice)
+        assert.equal(updatedMissing?.paid_at_unix, 0)
+        const callsAfterResolve = callCounts.get(missingRow.invoice) || 0
+        assert.equal(callsAfterResolve, 2)
+        await new Promise(resolve => setTimeout(resolve, 60))
+        assert.equal(callCounts.get(missingRow.invoice), callsAfterResolve)
+
+        // 2. A transient timeout between not-found responses resets the consecutive counter and keeps retrying.
+        const flakyRow = await storage.StartTransaction(tx =>
+            storage.paymentStorage.AddPendingExternalPayment(userId, "lnbc1flakyprovider", { payAmount: 15, serviceFee: 2, networkFee: 0 }, wallet, providerPubkey, tx),
+        )
+        replies.set(flakyRow.invoice, [
+            async () => { throw new Error("invoice not found") },
+            async () => { throw new Error("timeout") },
+            async () => { throw new Error("invoice not found") },
+            async () => ({ status: "OK", amount: 15, service_fee: 1, paid_at_unix: 0, payment_preimage: "" }),
+        ])
+        assert.equal(await pm.checkPendingProviderPayment(() => {}, flakyRow), "retry")
+        assert.equal(await pm.checkPendingProviderPayment(() => {}, flakyRow), "retry")
+        assert.equal(await pm.checkPendingProviderPayment(() => {}, flakyRow), "retry")
+        assert.equal(await pm.checkPendingProviderPayment(() => {}, flakyRow), "pending")
+        assert.equal((await storage.userStorage.GetUser(userId)).balance_sats, startBal)
+        provider.ClearRecoveredPendingPayment(flakyRow.invoice)
+
+        // 3. The exact-case pending row takes precedence over the failed lowercase attempt.
+        const upperRow = await storage.StartTransaction(tx =>
+            storage.paymentStorage.AddPendingExternalPayment(userId, "LNBC1LEGACYUPPER", { payAmount: 10, serviceFee: 1, networkFee: 0 }, wallet, providerPubkey, tx),
+        )
+        const pendingState = { status: "OK", amount: 10, service_fee: 1, paid_at_unix: 0, payment_preimage: "" }
+        replies.set(upperRow.invoice.toLowerCase(), [async () => ({ ...pendingState, paid_at_unix: -1 })])
+        replies.set(upperRow.invoice, [async () => pendingState])
+        assert.equal(await pm.checkPendingProviderPayment(() => {}, upperRow), "pending")
+        assert.equal(callCounts.has(upperRow.invoice.toLowerCase()), false)
+
+        replies.set(upperRow.invoice, [async () => { throw new Error("invoice not found") }])
+        replies.set(upperRow.invoice.toLowerCase(), [async () => pendingState])
+        assert.equal(await pm.checkPendingProviderPayment(() => {}, upperRow), "pending")
+        assert.equal(callCounts.get(upperRow.invoice.toLowerCase()), 1)
+        assert.equal((await storage.userStorage.GetUser(userId)).balance_sats, startBal)
+        provider.ClearRecoveredPendingPayment(upperRow.invoice)
+
+        // 4. Live PayExternalInvoice confirmation keeps "invoice not found" and timeout ambiguous,
+        //    and only confirms failure when provider explicitly reports paid_at_unix < 0.
+        replies.set("lnbc1liveconfirmmissing", [async () => { throw new Error("invoice not found") }])
+        replies.set("lnbc1liveconfirmtimeout", [async () => { throw new Error("timeout") }])
+        replies.set("lnbc1liveconfirmfailed", [async () => ({ status: "OK", amount: 10, service_fee: 1, paid_at_unix: -1, payment_preimage: "" })])
+        replies.set("lnbc1liveconfirmpending", [async () => ({ status: "OK", amount: 10, service_fee: 1, paid_at_unix: 0, payment_preimage: "" })])
+        assert.deepEqual(await pm.isOutgoingPaymentConfirmedFailed("lnbc1liveconfirmmissing", true), { found: false, failed: false })
+        assert.deepEqual(await pm.isOutgoingPaymentConfirmedFailed("lnbc1liveconfirmtimeout", true), { found: false, failed: false })
+        assert.deepEqual(await pm.isOutgoingPaymentConfirmedFailed("lnbc1liveconfirmfailed", true), { found: true, failed: true })
+        assert.deepEqual(await pm.isOutgoingPaymentConfirmedFailed("lnbc1liveconfirmpending", true), { found: true, failed: false })
+
+        // 5. GetPaymentState accepts either casing, and prefers the owner's exact row in legacy collisions.
+        const serverState = await pm.GetPaymentState(userId, { invoice: "LNBC1MISSINGONPROVIDER" })
+        assert.equal(serverState.paid_at_unix, 0)
+
+        const otherUser = await storage.StartTransaction(tx => storage.userStorage.AddUser(0, tx))
+        const legacyPaid = await storage.StartTransaction(async tx => {
+            const row = await storage.paymentStorage.AddPendingExternalPayment(userId, "LNBC1CASECOLLISION", { payAmount: 12, serviceFee: 1, networkFee: 0 }, wallet, providerPubkey, tx)
+            await storage.paymentStorage.UpdateExternalPayment(row.serial_id, 0, 1, true, {}, tx)
+            return row
+        })
+        const lowercase = legacyPaid.invoice.toLowerCase()
+        assert.ok((await pm.GetPaymentState(userId, { invoice: lowercase })).paid_at_unix > 0)
+        await assert.rejects(() => pm.assertInvoiceDbConflict(lowercase), InvoiceAlreadyPaidError)
+        await assert.rejects(
+            () => storage.StartTransaction(tx =>
+                storage.paymentStorage.AddPendingExternalPayment(userId, lowercase, { payAmount: 99, serviceFee: 1, networkFee: 0 }, wallet, providerPubkey, tx)),
+            /invoice already has a payment/,
+        )
+        await assert.rejects(
+            () => storage.StartTransaction(tx =>
+                storage.paymentStorage.AddInternalPayment(otherUser.user_id, lowercase, 99, 1, wallet, undefined, tx)),
+            /invoice already has a payment/,
+        )
+
+        // Simulate pre-migration collisions, which the write guard now rejects.
+        const getPaymentOwner = storage.paymentStorage.GetPaymentOwner.bind(storage.paymentStorage)
+        const failedLowercase = { ...legacyPaid, invoice: lowercase, paid_amount: 99, paid_at_unix: -1 }
+        try {
+            for (const owner of [legacyPaid.user, otherUser]) {
+                storage.paymentStorage.GetPaymentOwner = async (invoice, tx) =>
+                    invoice === lowercase ? { ...failedLowercase, user: owner } : getPaymentOwner(invoice, tx)
+                const ownerState = await pm.GetPaymentState(userId, { invoice: legacyPaid.invoice })
+                assert.equal(ownerState.amount, 12)
+                assert.ok(ownerState.paid_at_unix > 0)
+            }
+        } finally {
+            storage.paymentStorage.GetPaymentOwner = getPaymentOwner
+        }
+    } finally {
+        storage.paymentStorage.GetPendingPayments = originalGetPending
+        provider.Stop()
+        pm.Stop()
     }
 }

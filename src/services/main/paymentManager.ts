@@ -36,6 +36,11 @@ import { isMatchingBootstrapProvider } from './bootstrapRotation.js'
 
 const canonicalBolt11 = (invoice: string) => invoice.toLowerCase()
 
+const isProviderPaymentNotFoundError = (err: unknown): boolean => {
+    const message = err instanceof Error ? err.message : typeof err === 'string' ? err : (err as { message?: unknown })?.message
+    return typeof message === 'string' && message.trim().toLowerCase() === 'invoice not found'
+}
+
 export type OutgoingInvoiceFailedCb = (invoice: string, txId: string) => Promise<void>
 
 type PayInvoiceOptionals = {
@@ -113,8 +118,10 @@ export default class {
     private providerReconcileScheduled = false
     private recoveredPendingProviderPayments = new Map<number, UserInvoicePayment>()
     private inFlightRecoverySerialIds = new Set<number>()
+    private providerNotFoundCounts = new Map<number, number>()
     private providerRecoveryTimer: NodeJS.Timeout | null = null
     providerRecoveryPollMs = 30 * 1000
+    providerNotFoundConfirmations = 2
     constructor(storage: Storage, metrics: Metrics, lnd: LND, swaps: Swaps, settings: SettingsManager, liquidityManager: LiquidityManager, sideEffects: PaymentSideEffects, utils: Utils, addressPaidCb: AddressPaidCb, newBlockCb: NewBlockCb, backupManager: BackupManager, outgoingInvoiceFailedCb: OutgoingInvoiceFailedCb) {
         this.storage = storage
         this.metrics = metrics
@@ -140,6 +147,7 @@ export default class {
         this.stopped = true
         this.stopProviderRecoveryPoll()
         this.recoveredPendingProviderPayments.clear()
+        this.providerNotFoundCounts.clear()
         this.watchDog.Stop()
         this.swaps.Stop()
     }
@@ -341,30 +349,73 @@ export default class {
         return settled
     }
 
+    private lookupProviderPaymentState = async (invoice: string): Promise<Types.PaymentState | null> => {
+        const canonical = canonicalBolt11(invoice)
+        try {
+            return await this.lnd.liquidProvider.GetPaymentState(invoice)
+        } catch (err) {
+            if (!isProviderPaymentNotFoundError(err)) {
+                throw err
+            }
+            if (canonical === invoice) {
+                return null
+            }
+        }
+        try {
+            return await this.lnd.liquidProvider.GetPaymentState(canonical)
+        } catch (err) {
+            if (isProviderPaymentNotFoundError(err)) {
+                return null
+            }
+            throw err
+        }
+    }
+
+    private refundRecoveredProviderPayment = async (p: UserInvoicePayment, failureReason: string, txLabel: string) => {
+        const fullAmount = p.paid_amount + p.service_fees
+        const refunded = await this.refundPendingExternalPayment(
+            { serialId: p.serial_id, userId: p.user.user_id, invoice: p.invoice, fullAmount },
+            failureReason,
+            txLabel,
+        )
+        this.lnd.liquidProvider.ClearRecoveredPendingPayment?.(p.invoice)
+        if (refunded) {
+            this.backupManager.notifyBackupTable('user_balances')
+            this.utils.stateBundler.AddTxPointFailed('paidAnInvoice', fullAmount, { used: 'provider', from: 'user' })
+        }
+    }
+
     checkPendingProviderPayment = async (log: PubLogger, p: UserInvoicePayment): Promise<'resolved' | 'pending' | 'retry'> => {
         if (!this.matchesActiveProvider(log, p)) {
             return 'resolved'
         }
-        let state: Types.PaymentState
+        let state: Types.PaymentState | null
         try {
-            state = await this.lnd.liquidProvider.GetPaymentState(p.invoice)
+            state = await this.lookupProviderPaymentState(p.invoice)
         } catch (err: any) {
+            this.providerNotFoundCounts.delete(p.serial_id)
             log(ERROR, "failed to get payment state for provider payment, skipping", p.serial_id, err.message)
             return 'retry'
         }
+        if (!state) {
+            const misses = (this.providerNotFoundCounts.get(p.serial_id) || 0) + 1
+            this.providerNotFoundCounts.set(p.serial_id, misses)
+            if (misses < this.providerNotFoundConfirmations) {
+                log("provider payment not found on check", misses, "of", this.providerNotFoundConfirmations, "rechecking", p.serial_id)
+                return 'retry'
+            }
+            // Do not auto-refund on "invoice not found": provider backups omit payment history,
+            // so a restored provider can return not-found for a payment it already settled and debited.
+            log(ERROR, "provider has no record of pending payment, stopping recovery poll without refunding", p.serial_id)
+            this.lnd.liquidProvider.ClearRecoveredPendingPayment?.(p.invoice)
+            this.providerNotFoundCounts.delete(p.serial_id)
+            return 'resolved'
+        }
+        this.providerNotFoundCounts.delete(p.serial_id)
         if (state.paid_at_unix < 0) {
             const fullAmount = p.paid_amount + p.service_fees
             log("found a failed provider payment, refunding", fullAmount, "sats to user", p.user.user_id)
-            const refunded = await this.refundPendingExternalPayment(
-                { serialId: p.serial_id, userId: p.user.user_id, invoice: p.invoice, fullAmount },
-                'PROVIDER_FAILED',
-                "refund failed provider payment",
-            )
-            this.lnd.liquidProvider.ClearRecoveredPendingPayment?.(p.invoice)
-            if (refunded) {
-                this.backupManager.notifyBackupTable('user_balances')
-                this.utils.stateBundler.AddTxPointFailed('paidAnInvoice', fullAmount, { used: 'provider', from: 'user' })
-            }
+            await this.refundRecoveredProviderPayment(p, 'PROVIDER_FAILED', "refund failed provider payment")
             return 'resolved'
         } else if (state.paid_at_unix > 0) {
             log("provider payment succeeded", p.serial_id, "updating payment info")
@@ -741,7 +792,11 @@ export default class {
         if (internalInvoice && internalInvoice.paid_at_unix > 0) {
             throw new InvoiceAlreadyPaidError()
         }
-        const existing = await this.storage.paymentStorage.GetPaymentOwner(invoice)
+        await this.assertOutgoingInvoiceUnused(invoice)
+    }
+
+    private async assertOutgoingInvoiceUnused(invoice: string) {
+        const existing = await this.storage.paymentStorage.FindInvoicePaymentConflict(invoice)
         if (existing) {
             if (existing.paid_at_unix > 0) {
                 throw new InvoiceAlreadyPaidError()
@@ -851,15 +906,7 @@ export default class {
         if (this.settings.getSettings().serviceSettings.disableExternalPayments) {
             throw new Error("something went wrong sending payment, please try again later")
         }
-        const existingPendingPayment = await this.storage.paymentStorage.GetPaymentOwner(invoice)
-        if (existingPendingPayment) {
-            if (existingPendingPayment.paid_at_unix > 0) {
-                throw new InvoiceAlreadyPaidError()
-            } else if (existingPendingPayment.paid_at_unix < 0) {
-                throw new InvoiceAlreadyFailedError()
-            }
-            throw new InvoicePaymentInProgressError("payment already in progress")
-        }
+        await this.assertOutgoingInvoiceUnused(invoice)
 
         const { amountForLnd, payAmount, serviceFee } = amounts
         const totalAmountToDecrement = payAmount + serviceFee
@@ -955,7 +1002,10 @@ export default class {
     isOutgoingPaymentConfirmedFailed = async (invoice: string, viaProvider: boolean): Promise<{found:boolean, failed:boolean}> => {
         try {
             if (viaProvider) {
-                const state = await this.lnd.liquidProvider.GetPaymentState(invoice)
+                const state = await this.lookupProviderPaymentState(invoice)
+                if (!state) {
+                    return { found: false, failed: false }
+                }
                 return { found: true, failed: state.paid_at_unix < 0 }
             }
             const decoded = await this.lnd.DecodeInvoice(invoice)
@@ -1501,7 +1551,14 @@ export default class {
         if (user.locked) {
             throw new Error("user is banned, cannot retrieve payment state")
         }
-        const invoice = await this.storage.paymentStorage.GetPaymentOwner(req.invoice)
+        let invoice = await this.storage.paymentStorage.GetPaymentOwner(req.invoice)
+        if (!invoice || invoice.user.user_id !== userId) {
+            const canonical = canonicalBolt11(req.invoice)
+            const alternate = req.invoice === canonical ? canonical.toUpperCase() : canonical
+            if (alternate !== req.invoice) {
+                invoice = await this.storage.paymentStorage.GetPaymentOwner(alternate)
+            }
+        }
         if (!invoice || invoice.user.user_id !== userId) {
             throw new Error("invoice not found")
         }
