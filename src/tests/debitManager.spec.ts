@@ -1190,8 +1190,8 @@ const testPayNdebitInvoiceFrequencyWithoutAmount = async (T: TestBase) => {
             pointer: T.user2.appUserIdentifier,
             frequency: { number: 1, unit: "day" },
         },
-    ), 5, debitErrors[5])
-    T.d("payNdebitInvoice fails when frequency is provided without amount")
+    ), 6, invalidRequestError("frequency requires amount_sats"))
+    T.d("payNdebitInvoice fails with GFY 6 when frequency is provided without amount")
 }
 
 const testPayNdebitInvoiceFrequencyCapExceeded = async (T: TestBase) => {
