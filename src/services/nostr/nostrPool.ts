@@ -4,6 +4,7 @@ import crypto from 'crypto'
 import { lookup as dnsLookup } from 'node:dns/promises'
 import { SimplePool, Event, UnsignedEvent, finalizeEvent, nip44, verifyEvent } from 'nostr-tools'
 import { ERROR, getLogger, PubLogger } from '../helpers/logger.js'
+import { assertNoDeprecatedServiceKey } from '../main/bootstrapRotation.js'
 import { nip19 } from 'nostr-tools'
 import { encrypt as encryptV1, decrypt as decryptV1, getSharedSecret as getConversationKeyV1 } from './nip44v1.js'
 import { RelayConnection, RelaySettings, PartialFilter, EventsDeduper, isEventTimestampFresh } from './nostrRelayConnection.js'
@@ -369,13 +370,14 @@ export class NostrPool {
 }
 
 const processApps = (settings: NostrSettings) => {
+    assertNoDeprecatedServiceKey(settings.apps)
     const apps: Record<string, AppInfo> = {}
     let providerInfo: (LinkedProviderInfo & { appPub: string }) | undefined = undefined
 
     for (const app of settings.apps) {
         apps[app.publicKey] = app
         // add provider info if the app has a provider
-        if (app.provider) {
+        if (app.provider?.relayUrl) {
             // make sure only one provider is configured
             if (providerInfo) {
                 throw new Error("found more than one provider")

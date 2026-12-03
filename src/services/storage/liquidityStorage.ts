@@ -73,8 +73,19 @@ export class LiquidityStorage {
         return restoredProviders;
     }
 
-    async GetTrackedProvider(providerType: 'lnd' | 'lnPub', pub: string) {
-        return this.dbs.FindOne<TrackedProvider>('TrackedProvider', { where: { provider_pubkey: pub, provider_type: providerType } })
+    async GetTrackedProvider(providerType: 'lnd' | 'lnPub', pub: string, txId?: string) {
+        return this.dbs.FindOne<TrackedProvider>('TrackedProvider', { where: { provider_pubkey: pub, provider_type: providerType } }, txId)
+    }
+    async RotateTrackedPubProvider(retiredPubkey: string, replacementPubkey: string, txId: string) {
+        const retired = await this.GetTrackedProvider('lnPub', retiredPubkey, txId)
+        if (!retired) return
+        const replacement = await this.GetTrackedProvider('lnPub', replacementPubkey, txId)
+        if (replacement) {
+            // Both rows track the same balance. Keep the already active row.
+            await this.dbs.Delete<TrackedProvider>('TrackedProvider', { serial_id: retired.serial_id }, txId)
+        } else {
+            await this.dbs.Update<TrackedProvider>('TrackedProvider', retired.serial_id, { provider_pubkey: replacementPubkey }, txId)
+        }
     }
     async CreateTrackedProvider(providerType: 'lnd' | 'lnPub', pub: string, latestBalance = 0) {
         return this.dbs.CreateAndSave<TrackedProvider>('TrackedProvider', { provider_pubkey: pub, provider_type: providerType, latest_balance: latestBalance })

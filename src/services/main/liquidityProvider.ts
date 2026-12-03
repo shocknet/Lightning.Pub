@@ -8,17 +8,22 @@ import Storage from '../storage/index.js'
 import SettingsManager from './settingsManager.js'
 import { LiquiditySettings } from './settings.js'
 import { TxPointSettings } from '../storage/tlv/stateBundler.js'
-export type nostrCallback<T> = { startedAtMillis: number, type: 'single' | 'stream', rpcName?: string, f: (res: T) => void }
+import { isDeprecatedBootstrapPubkey } from './bootstrapRotation.js'
+export type nostrCallback<T> = { startedAtMillis: number, type: 'single' | 'stream', rpcName?: string, f: (res: T) => void, cancel?: () => void }
 /** Burst retries for the first GetUserInfo. After that, keep polling until it lands so a relay blip does not require a process restart. */
 const INITIAL_USER_STATE_ATTEMPTS = 3
 const INITIAL_USER_STATE_RETRY_DELAY_MS = 2000
 const PROVIDER_INFO_RETRY_MS = 30 * 1000
 /** Well past the 10s GetUserInfo race, so pruning cannot drop a request that could still be answered. */
 const ABANDONED_USER_INFO_AGE_MS = 60 * 1000
+const DEFAULT_PAYMENT_STATE_TIMEOUT_MS = 10 * 1000
 export class LiquidityProvider {
     getSettings: () => LiquiditySettings
     client: ReturnType<typeof newNostrClient>
     clientCbs: Record<string, nostrCallback<any>> = {}
+    paymentStateTimeoutMs = DEFAULT_PAYMENT_STATE_TIMEOUT_MS
+    connectDelayMs = 2000
+    providerInfoRetryMs = PROVIDER_INFO_RETRY_MS
     localId: string = ""
     localPubkey: string = ""
     log = getLogger({ component: 'liquidityProvider' })
@@ -26,15 +31,18 @@ export class LiquidityProvider {
     configured = false
     providerPubkey: string
     ready: boolean
+    private stopped = false
+    private liveOpsSubscribed = false
     invoicePaidCb: InvoicePaidCb
     connecting = false
     configuredInterval: NodeJS.Timeout
     providerInfoRetryInterval: NodeJS.Timeout | null = null
     providerInfoRetryInFlight = false
-    queue: ((state: 'ready') => void)[] = []
+    queue: ((state: 'ready' | 'inactive') => void)[] = []
     utils: Utils
     pendingPayments: Record<string, number> = {}
     recoveredPendingPayments: Record<string, { total: number, from: 'user' | 'system', processing?: true }> = {}
+    private recoveredPaymentTerminalCb: ((invoice: string, paidAtUnix: number) => void) | null = null
     /** In-process guard so live finalize and recovery cannot both debit the same invoice. */
     settledProviderPayments: Record<string, true> = {}
     feesCache: Types.CumulativeFees | null = null
@@ -65,7 +73,7 @@ export class LiquidityProvider {
 
     usesExternalProvider = () => {
         const settings = this.getSettings()
-        if (!this.providerPubkey || settings.disableLiquidityProvider) {
+        if (!this.providerPubkey || isDeprecatedBootstrapPubkey(this.providerPubkey) || settings.disableLiquidityProvider) {
             return false
         }
         if (this.localPubkey && this.localPubkey === this.providerPubkey) {
@@ -124,28 +132,57 @@ export class LiquidityProvider {
         if (this.IsReady()) {
             return 'ready'
         }
-        return new Promise<'ready'>(res => {
+        return new Promise<'ready' | 'inactive'>(res => {
             this.queue.push(res)
         })
     }
 
     Stop = () => {
+        this.stopped = true
         clearInterval(this.configuredInterval)
         this.stopProviderInfoRetry()
+        Object.entries(this.clientCbs).forEach(([reqId, cb]) => {
+            if (cb.cancel) {
+                cb.cancel()
+                delete this.clientCbs[reqId]
+            }
+        })
+        this.queue.forEach(q => q('inactive'))
+        this.queue = []
     }
 
     Connect = async () => {
-        await new Promise(res => setTimeout(res, 2000))
-        const res = await this.getInitialUserState()
-        if (res.status === 'ERROR' && res.reason !== 'timeout') {
+        if (this.connectDelayMs > 0) {
+            await new Promise(res => setTimeout(res, this.connectDelayMs))
+        }
+        if (this.stopped) {
             return
         }
-        if (res.status === 'OK') {
-            this.markProviderReady(res.balance)
-        } else {
-            this.log(ERROR, "provider not ready, provider info request timed out")
+        try {
+            const res = await this.getInitialUserState()
+            if (this.stopped) {
+                return
+            }
+            if (res.status === 'OK') {
+                this.markProviderReady(res.balance)
+            } else {
+                this.log(ERROR, "provider not ready, provider info request failed:", res.reason)
+                this.startProviderInfoRetry()
+            }
+        } catch (err: any) {
+            if (this.stopped) {
+                return
+            }
+            this.log(ERROR, "provider not ready, provider info request threw:", err?.message || err)
             this.startProviderInfoRetry()
         }
+    }
+
+    private subscribeLiveUserOperations = () => {
+        if (this.liveOpsSubscribed || typeof this.client?.GetLiveUserOperations !== 'function' || this.stopped) {
+            return
+        }
+        this.liveOpsSubscribed = true
         this.log("subbing to user operations")
         this.client.GetLiveUserOperations(async res => {
             if (res.status === 'ERROR') {
@@ -163,12 +200,16 @@ export class LiquidityProvider {
                 }
             } else if (res.operation.type === Types.UserOperationType.OUTGOING_INVOICE) {
                 delete this.pendingPaymentsAck[res.operation.identifier]
-                // if a recovery pending payment exists, and the payment failed, delete it,
-                // if still pending, or success, leave it in the cache, to keep the balance consistent.
-                // User payment provider balance debit is applied when the pending row is marked paid
-                // (PayExternalInvoice or checkPendingProviderPayment), not on this live stream event.
-                if (res.operation.paidAtUnix < 0) {
-                    delete this.recoveredPendingPayments[res.operation.identifier]
+                // User payment provider balance debit/refund is applied when the pending DB row
+                // transitions (PayExternalInvoice or checkPendingProviderPayment), not here.
+                // When a recovered pending payment reaches a terminal state, trigger re-check so
+                // the local DB row is finalized or refunded.
+                if (res.operation.paidAtUnix !== 0 && this.recoveredPendingPayments[res.operation.identifier]) {
+                    if (this.recoveredPaymentTerminalCb) {
+                        this.recoveredPaymentTerminalCb(res.operation.identifier, res.operation.paidAtUnix)
+                    } else if (res.operation.paidAtUnix < 0) {
+                        delete this.recoveredPendingPayments[res.operation.identifier]
+                    }
                 }
             }
         })
@@ -178,7 +219,7 @@ export class LiquidityProvider {
     getInitialUserState = async () => {
         let res = await this.GetUserState()
         for (let attempt = 2; attempt <= INITIAL_USER_STATE_ATTEMPTS; attempt++) {
-            if (res.status !== 'ERROR' || res.reason !== 'timeout') {
+            if (this.stopped || res.status !== 'ERROR' || res.reason !== 'timeout') {
                 return res
             }
             this.log("retrying provider info request, attempt", attempt, "of", INITIAL_USER_STATE_ATTEMPTS)
@@ -192,19 +233,21 @@ export class LiquidityProvider {
         this.stopProviderInfoRetry()
         this.log("provider ready with balance:", balance)
         this.lastSeenBeacon = Date.now()
+        this.setObservedBalance(balance)
         this.ready = true
+        this.subscribeLiveUserOperations()
         this.queue.forEach(q => q('ready'))
         this.queue = []
     }
 
     startProviderInfoRetry = () => {
-        if (this.providerInfoRetryInterval) {
+        if (this.providerInfoRetryInterval || this.stopped) {
             return
         }
-        this.log("will retry provider info request every", PROVIDER_INFO_RETRY_MS / 1000, "seconds")
+        this.log("will retry provider info request every", this.providerInfoRetryMs / 1000, "seconds")
         this.providerInfoRetryInterval = setInterval(() => {
             void this.retryProviderInfo()
-        }, PROVIDER_INFO_RETRY_MS)
+        }, this.providerInfoRetryMs)
     }
 
     stopProviderInfoRetry = () => {
@@ -216,16 +259,18 @@ export class LiquidityProvider {
     }
 
     retryProviderInfo = async () => {
-        if (this.ready || this.providerInfoRetryInFlight) {
+        if (this.stopped || this.ready || this.providerInfoRetryInFlight) {
             return
         }
         this.providerInfoRetryInFlight = true
         try {
             this.dropAbandonedUserInfoRequests()
             const res = await this.GetUserState()
-            if (res.status === 'OK') {
+            if (!this.stopped && res.status === 'OK') {
                 this.markProviderReady(res.balance)
             }
+        } catch (err: any) {
+            this.log(ERROR, "error retrying provider info:", err?.message || err)
         } finally {
             this.providerInfoRetryInFlight = false
         }
@@ -342,6 +387,14 @@ export class LiquidityProvider {
 
     }
 
+    SetRecoveredPaymentTerminalCb = (cb: (invoice: string, paidAtUnix: number) => void) => {
+        this.recoveredPaymentTerminalCb = cb
+    }
+
+    ClearRecoveredPendingPayment = (invoice: string) => {
+        delete this.recoveredPendingPayments[invoice]
+    }
+
     AddRecoveredPendingPayment = (invoice: string, amount: number, from: 'user' | 'system') => {
         if (this.settledProviderPayments[invoice]) {
             this.log("already settled payment for", invoice, "skipping recovery")
@@ -352,27 +405,41 @@ export class LiquidityProvider {
             return
         }
         if (this.recoveredPendingPayments[invoice]) {
-            throw new Error("already have a recovered pending payment for " + invoice)
+            return
         }
         this.recoveredPendingPayments[invoice] = { total: amount, from }
     }
 
     /**
+     * Clear in-memory pending/recovered tracking and record settlement after commit.
+     * For user payments settled inside a SQLite transaction, call this only after the
+     * transaction commits so a rollback cannot skip the provider debit on retry.
+     */
+    MarkProviderPaymentSettled = (invoice: string) => {
+        delete this.pendingPayments[invoice]
+        delete this.recoveredPendingPayments[invoice]
+        this.settledProviderPayments[invoice] = true
+    }
+
+    /**
      * Apply the tracked provider-balance debit for a successful outbound payment.
-     * Call once when the local pending payment is marked paid (live finalize or crash recovery).
-     * Returns false if this invoice was already settled in-process.
+     * When `tx` is supplied, the caller guards uniqueness via the DB pending-to-paid
+     * transition and calls `MarkProviderPaymentSettled(invoice)` after commit.
+     * When `tx` is omitted (system payments with no DB row), deduplicates in-process.
      */
     SettleProviderPayment = async (invoice: string, amount: number, tx?: string): Promise<boolean> => {
+        if (tx) {
+            await this.incrementProviderBalance(-amount, tx)
+            return true
+        }
         if (this.settledProviderPayments[invoice]) {
             this.log("provider payment already settled, skipping debit for", invoice)
             delete this.pendingPayments[invoice]
             delete this.recoveredPendingPayments[invoice]
             return false
         }
-        await this.incrementProviderBalance(-amount, tx)
-        delete this.pendingPayments[invoice]
-        delete this.recoveredPendingPayments[invoice]
-        this.settledProviderPayments[invoice] = true
+        await this.incrementProviderBalance(-amount)
+        this.MarkProviderPaymentSettled(invoice)
         return true
     }
 
@@ -427,12 +494,38 @@ export class LiquidityProvider {
         if (!this.IsReady()) {
             throw new Error("liquidity provider is not ready yet, disabled or unreachable")
         }
-        const res = await this.client.GetPaymentState({ invoice })
+        const rpcPromise = this.client.GetPaymentState({ invoice })
+        let timer: NodeJS.Timeout | undefined
+        // clientSend enforces paymentStateTimeoutMs and removes its own clientCbs entry;
+        // the outer deadline covers hangs before clientSend (e.g. auth hook or mocked client).
+        const outerTimeoutMs = this.paymentStateTimeoutMs + 50
+        const timeoutPromise = new Promise<Types.ResultError>(resolve => {
+            timer = setTimeout(() => {
+                this.cancelExpiredPaymentStateCallbacks()
+                resolve({ status: 'ERROR', reason: 'timeout' })
+            }, outerTimeoutMs)
+        })
+        let res: Awaited<ReturnType<typeof this.client.GetPaymentState>>
+        try {
+            res = await Promise.race([rpcPromise, timeoutPromise])
+        } finally {
+            if (timer) clearTimeout(timer)
+        }
         if (res.status === 'ERROR') {
             this.log("error getting payment state", res.reason)
             throw new Error(res.reason)
         }
         return res
+    }
+
+    private cancelExpiredPaymentStateCallbacks = () => {
+        const deadline = Date.now() - this.paymentStateTimeoutMs
+        Object.entries(this.clientCbs).forEach(([reqId, cb]) => {
+            if (cb.type === 'single' && cb.rpcName === 'GetPaymentState' && cb.startedAtMillis <= deadline) {
+                delete this.clientCbs[reqId]
+                cb.cancel?.()
+            }
+        })
     }
 
     newGetUserOperationsRequest = (incoming: Types.OperationsCursor, outgoing: Types.OperationsCursor, limit: number) => {
@@ -564,11 +657,27 @@ export class LiquidityProvider {
 
         // this.log("subbing  to single send", reqId, message.rpcName || 'no rpc name')
         return new Promise(res => {
+            const timeoutMs = message.rpcName === 'GetPaymentState' ? this.paymentStateTimeoutMs : 0
+            let settled = false
+            let timer: NodeJS.Timeout | undefined
+            const finish = (response: any) => {
+                if (settled) return
+                settled = true
+                if (timer) clearTimeout(timer)
+                res(response)
+            }
+            if (timeoutMs > 0) {
+                timer = setTimeout(() => {
+                    delete this.clientCbs[reqId]
+                    finish({ status: 'ERROR', reason: 'timeout' })
+                }, timeoutMs)
+            }
             this.clientCbs[reqId] = {
                 startedAtMillis: Date.now(),
                 type: 'single',
                 rpcName: message.rpcName,
-                f: (response: any) => { res(response) },
+                f: finish,
+                cancel: timeoutMs > 0 ? () => finish({ status: 'ERROR', reason: 'stopped' }) : undefined,
             }
         })
     }
