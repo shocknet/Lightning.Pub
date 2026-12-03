@@ -3,6 +3,8 @@ import { LspOrder } from "./entity/LspOrder.js";
 import { LndNodeInfo } from "./entity/LndNodeInfo.js";
 import { TrackedProvider } from "./entity/TrackedProvider.js";
 import { StorageInterface } from "./db/storageInterface.js";
+import { mapTrackedProviderBackupRow, TrackedProviderRow } from "../backup/segments.js";
+import { getLogger } from "../helpers/logger.js";
 export class LiquidityStorage {
     dbs: StorageInterface
     constructor(dbs: StorageInterface) {
@@ -30,6 +32,10 @@ export class LiquidityStorage {
         return this.dbs.CreateAndSave<LndNodeInfo>('LndNodeInfo', { pubkey, seed })
     }
 
+    async RemoveNodeSeed(pubkey: string) {
+        return this.dbs.Delete<LndNodeInfo>('LndNodeInfo', { pubkey })
+    }
+
     async SaveNodeBackup(pubkey: string, backup: string) {
         const existing = await this.dbs.FindOne<LndNodeInfo>('LndNodeInfo', { where: { pubkey } })
         if (existing) {
@@ -39,12 +45,47 @@ export class LiquidityStorage {
         return this.dbs.CreateAndSave<LndNodeInfo>('LndNodeInfo', { pubkey, backup })
     }
 
-    async GetTrackedProviders() {
-        return this.dbs.Find<TrackedProvider>('TrackedProvider', {})
+    async GetTrackedProviders(txId?: string) {
+        return this.dbs.Find<TrackedProvider>('TrackedProvider', {}, txId)
     }
 
-    async GetTrackedProvider(providerType: 'lnd' | 'lnPub', pub: string) {
-        return this.dbs.FindOne<TrackedProvider>('TrackedProvider', { where: { provider_pubkey: pub, provider_type: providerType } })
+    async ExportTrackedProviders(txId?: string): Promise<TrackedProviderRow[]> {
+        const providers = await this.GetTrackedProviders(txId)
+        return providers.map(mapTrackedProviderBackupRow)
+    }
+
+    async RestoreTrackedProviders(providers: TrackedProviderRow[], txId: string): Promise<number> {
+        let restoredProviders = 0;
+        for (const provider of providers) {
+            try {
+                await this.dbs.CreateAndSave<TrackedProvider>('TrackedProvider', {
+                    provider_type: provider.provider_type as 'lnd' | 'lnPub',
+                    provider_pubkey: provider.provider_pubkey,
+                    latest_balance: provider.latest_balance,
+                    latest_distruption_at_unix: provider.latest_distruption_at_unix,
+                    latest_checked_height: provider.latest_checked_height,
+                }, txId)
+                restoredProviders++;
+            } catch (error: any) {
+                getLogger({ component: "backupRestore" })("error restoring tracked provider", error.message)
+            }
+        }
+        return restoredProviders;
+    }
+
+    async GetTrackedProvider(providerType: 'lnd' | 'lnPub', pub: string, txId?: string) {
+        return this.dbs.FindOne<TrackedProvider>('TrackedProvider', { where: { provider_pubkey: pub, provider_type: providerType } }, txId)
+    }
+    async RotateTrackedPubProvider(retiredPubkey: string, replacementPubkey: string, txId: string) {
+        const retired = await this.GetTrackedProvider('lnPub', retiredPubkey, txId)
+        if (!retired) return
+        const replacement = await this.GetTrackedProvider('lnPub', replacementPubkey, txId)
+        if (replacement) {
+            // Both rows track the same balance. Keep the already active row.
+            await this.dbs.Delete<TrackedProvider>('TrackedProvider', { serial_id: retired.serial_id }, txId)
+        } else {
+            await this.dbs.Update<TrackedProvider>('TrackedProvider', retired.serial_id, { provider_pubkey: replacementPubkey }, txId)
+        }
     }
     async CreateTrackedProvider(providerType: 'lnd' | 'lnPub', pub: string, latestBalance = 0) {
         return this.dbs.CreateAndSave<TrackedProvider>('TrackedProvider', { provider_pubkey: pub, provider_type: providerType, latest_balance: latestBalance })

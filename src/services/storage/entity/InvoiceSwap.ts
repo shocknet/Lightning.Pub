@@ -81,6 +81,12 @@ export class InvoiceSwap {
     @Column({ default: "", type: "text" })
     lockup_tx_hex: string
 
+    @Column({ default: false })
+    lockup_broadcast_attempted: boolean
+
+    @Column({ default: false })
+    lockup_broadcast_accepted: boolean
+
     @Column({ default: "" })
     refund_address: string
 
@@ -89,6 +95,9 @@ export class InvoiceSwap {
 
     @Column({ default: "" })
     refund_tx_id: string
+
+    @Column({ default: "", type: "text" })
+    refund_tx_hex: string
 
     @Column({ default: "" })
     service_url: string

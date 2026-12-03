@@ -1,7 +1,9 @@
 import { EnvCacher, EnvMustBeNonEmptyString, EnvMustBeInteger, chooseEnv, chooseEnvBool, chooseEnvInt } from '../helpers/envParser.js'
+import { DEFAULT_ENROLL_POW_BITS, ENROLL_MAX_DELTA_MS } from '../CLINK/clinkConstants.js'
 import os from 'os'
 import path from 'path'
 import { nip19 } from '@shocknet/clink-sdk'
+import { getBootstrapMigrations, getDeprecatedBootstrapPubkeys } from './bootstrapRotation.js'
 
 export type ServiceFeeSettings = {
     serviceFee: number
@@ -29,14 +31,16 @@ export type ServiceSettings = {
     servicePort: number
     recordPerformance: boolean
     skipSanityCheck: boolean
+    eventLogMaxEntries: number
     wizard: boolean
+    wizardNonBlocking: boolean
+    wizardConfigured: boolean
     bridgeUrl: string,
     shockPushBaseUrl: string
 
     serviceUrl: string
     disableExternalPayments: boolean
     defaultAppName: string
-    pushBackupsToNostr: boolean
     lnurlMetaText: string,
     allowHttpUpgrade: boolean
 
@@ -45,15 +49,21 @@ export type ServiceSettings = {
 
 export const LoadServiceSettingsFromEnv = (dbEnv: Record<string, string | undefined>, addToDb?: EnvCacher): ServiceSettings => {
     const port = chooseEnvInt("PORT", dbEnv, 1776, addToDb)
+    const eventLogMaxEntries = chooseEnvInt("EVENT_LOG_MAX_ENTRIES", dbEnv, 10000, addToDb)
+    if (eventLogMaxEntries < 0) {
+        throw new Error("EVENT_LOG_MAX_ENTRIES must be >= 0 (0 = unlimited)")
+    }
     return {
         serviceUrl: chooseEnv("SERVICE_URL", dbEnv, `http://localhost:${port}`, addToDb),
         servicePort: port,
         recordPerformance: chooseEnvBool("RECORD_PERFORMANCE", dbEnv, false, addToDb),
         skipSanityCheck: chooseEnvBool("SKIP_SANITY_CHECK", dbEnv, false, addToDb),
+        eventLogMaxEntries,
         disableExternalPayments: chooseEnvBool("DISABLE_EXTERNAL_PAYMENTS", dbEnv, false, addToDb),
         wizard: chooseEnvBool("WIZARD", dbEnv, false, addToDb),
+        wizardNonBlocking: chooseEnvBool("WIZARD_NON_BLOCKING", dbEnv, false, addToDb),
+        wizardConfigured: chooseEnvBool("WIZARD_CONFIGURED", dbEnv, false, addToDb),
         defaultAppName: chooseEnv("DEFAULT_APP_NAME", dbEnv, "wallet", addToDb),
-        pushBackupsToNostr: chooseEnvBool("PUSH_BACKUPS_TO_NOSTR", dbEnv, false, addToDb),
         lnurlMetaText: chooseEnv("LNURL_META_TEXT", dbEnv, "LNURL via Lightning.pub", addToDb),
         bridgeUrl: chooseEnv("BRIDGE_URL", dbEnv, "https://shockwallet.app", addToDb),
         allowHttpUpgrade: chooseEnvBool("ALLOW_HTTP_UPGRADE", dbEnv, false, addToDb),
@@ -75,9 +85,14 @@ export type LndNodeSettings = {
 const networks = ['mainnet', 'testnet', 'regtest'] as const
 export type BTCNetwork = (typeof networks)[number]
 export type LndSettings = {
-    lndLogDir: string
+
     routingFeeLimitBps: number
     routingFeeFloor: number
+    tier1LimitSats: number
+    tier1Confs: number
+    tier2LimitSats: number
+    tier2Confs: number
+    tier3Confs: number
     mockLnd: boolean
     network: BTCNetwork
 }
@@ -113,9 +128,13 @@ export const LoadLndSettingsFromEnv = (dbEnv: Record<string, string | undefined>
     const routingFeeFloor = chooseEnvInt('ROUTING_FEE_FLOOR_SATS', dbEnv, oldRoutingFeeFloor, addToDb)
     const routingFeeLimitBps = chooseEnvInt('ROUTING_FEE_LIMIT_BPS', dbEnv, 50, addToDb)
     return {
-        lndLogDir: chooseEnv('LND_LOG_DIR', dbEnv, resolveHome("/.lnd/logs/bitcoin/mainnet/lnd.log"), addToDb),
         routingFeeLimitBps,
         routingFeeFloor,
+        tier1LimitSats: chooseEnvInt('ONCHAIN_TIER1_LIMIT_SATS', dbEnv, 1_000_000, addToDb),
+        tier1Confs: chooseEnvInt('ONCHAIN_TIER1_CONFS', dbEnv, 1, addToDb),
+        tier2LimitSats: chooseEnvInt('ONCHAIN_TIER2_LIMIT_SATS', dbEnv, 100_000_000, addToDb),
+        tier2Confs: chooseEnvInt('ONCHAIN_TIER2_CONFS', dbEnv, 2, addToDb),
+        tier3Confs: chooseEnvInt('ONCHAIN_TIER3_CONFS', dbEnv, 3, addToDb),
         mockLnd: false,
         network: networks.includes(network) ? network : 'mainnet'
     }
@@ -124,23 +143,37 @@ export const LoadLndSettingsFromEnv = (dbEnv: Record<string, string | undefined>
 export type NostrRelaySettings = {
     relays: string[],
     maxEventContentLength: number
+    enrollPowBits: number
+    enrollMaxDeltaMs: number
+    beaconWebsite: string
+    beaconDescription: string
+    operatorNpub: string
 }
 
 export const LoadNostrRelaySettingsFromEnv = (dbEnv: Record<string, string | undefined>, addToDb?: EnvCacher): NostrRelaySettings => {
     const relaysEnv = chooseEnv("NOSTR_RELAYS", dbEnv, "wss://relay.lightning.pub", addToDb);
     const maxEventContentLength = chooseEnvInt("NOSTR_MAX_EVENT_CONTENT_LENGTH", dbEnv, 40000, addToDb)
+    const enrollPowBits = chooseEnvInt("ENROLL_POW_BITS", dbEnv, DEFAULT_ENROLL_POW_BITS, addToDb)
+    const enrollMaxDeltaMs = chooseEnvInt("ENROLL_MAX_DELTA_MS", dbEnv, ENROLL_MAX_DELTA_MS, addToDb)
     return {
         relays: relaysEnv.split(' '),
-        maxEventContentLength
+        maxEventContentLength,
+        enrollPowBits: Math.min(32, Math.max(0, enrollPowBits)),
+        enrollMaxDeltaMs: Math.min(300_000, Math.max(1_000, enrollMaxDeltaMs)),
+        beaconWebsite: chooseEnv("BEACON_WEBSITE", dbEnv, "", addToDb).trim(),
+        beaconDescription: chooseEnv("BEACON_DESCRIPTION", dbEnv, "", addToDb).trim(),
+        operatorNpub: chooseEnv("OPERATOR_NPUB", dbEnv, "", addToDb).trim(),
     }
 }
 
 export type WatchdogSettings = {
     maxDiffSats: number // hot setting
+    disabled: boolean // hot setting
 }
 export const LoadWatchdogSettingsFromEnv = (dbEnv: Record<string, string | undefined>, addToDb?: EnvCacher): WatchdogSettings => {
     return {
-        maxDiffSats: chooseEnvInt("WATCHDOG_MAX_DIFF_SATS", dbEnv, 0, addToDb)
+        maxDiffSats: chooseEnvInt("WATCHDOG_MAX_DIFF_SATS", dbEnv, 0, addToDb),
+        disabled: chooseEnvBool("DISABLE_WATCHDOG", dbEnv, false, addToDb)
     }
 }
 
@@ -169,14 +202,82 @@ export type LiquiditySettings = {
     disableLiquidityProvider: boolean // hot setting
     providerRelayUrl: string
 }
-export const LoadLiquiditySettingsFromEnv = (dbEnv: Record<string, string | undefined>, addToDb?: EnvCacher): LiquiditySettings => {
-    const providerNprofile = chooseEnv("PROVIDER_NPROFILE", dbEnv, "nprofile1qyd8wumn8ghj7um5wfn8y7fwwd5x7cmt9ehx2arhdaexkqpqwmk5tuqvafa6ckwc6zmaypyy3af3n4aeds2ql7m0ew42kzsn638q9s9z8p", addToDb)
-    const { liquidityProviderPub, providerRelayUrl } = decodeNprofile(providerNprofile)
+const DEFAULT_PROVIDER_NPROFILE = "nprofile1qyd8wumn8ghj7um5wfn8y7fwwd5x7cmt9ehx2arhdaexkqpqtdthkra4gxe6t4ts9v5cmcqyr38nythcaf2tx3jtru3therj2euq0q85v2"
 
-    const disableLiquidityProvider = chooseEnvBool("DISABLE_LIQUIDITY_PROVIDER", dbEnv, false, addToDb) || liquidityProviderPub === "null"
+export type LiquiditySettingsOptions = {
+    trackedPubProviders?: string[]
+    defaultProviderNprofile?: string
+    releaseBootstrapMigration?: string
+}
+
+const resolveDeprecatedTrackedProvider = (
+    trackedDeprecatedPub: string,
+    migrations: ReturnType<typeof getBootstrapMigrations>,
+    dbEnv: Record<string, string | undefined>,
+    addToDb?: EnvCacher,
+) => {
+    const repoint = migrations.get(trackedDeprecatedPub)
+    if (repoint && dbEnv.PROVIDER_NPROFILE !== repoint.nprofile) {
+        addToDb?.("PROVIDER_NPROFILE", repoint.nprofile)
+    }
+    return {
+        liquidityProviderPub: repoint?.pubkey ?? trackedDeprecatedPub,
+        providerRelayUrl: repoint?.relayUrl ?? "",
+    }
+}
+
+export const LoadLiquiditySettingsFromEnv = (
+    dbEnv: Record<string, string | undefined>,
+    addToDb?: EnvCacher,
+    opts?: LiquiditySettingsOptions,
+): LiquiditySettings => {
+    const deprecatedPubkeys = getDeprecatedBootstrapPubkeys()
+    const migrations = getBootstrapMigrations(opts?.releaseBootstrapMigration)
+    const explicitEnv = process.env.PROVIDER_NPROFILE?.trim()
+    const savedProfile = dbEnv.PROVIDER_NPROFILE?.trim()
+    const trackedDeprecatedPub = opts?.trackedPubProviders?.find(pub => deprecatedPubkeys.has(pub))
+
+    const resolved = (!explicitEnv && !savedProfile && trackedDeprecatedPub)
+        ? resolveDeprecatedTrackedProvider(trackedDeprecatedPub, migrations, dbEnv, addToDb)
+        : resolveConfiguredProvider(
+            explicitEnv || savedProfile || opts?.defaultProviderNprofile || DEFAULT_PROVIDER_NPROFILE,
+            { explicitEnv, savedProfile, deprecatedPubkeys, migrations, dbEnv, addToDb },
+        )
+
+    const disableLiquidityProvider = chooseEnvBool("DISABLE_LIQUIDITY_PROVIDER", dbEnv, false, addToDb) || resolved.liquidityProviderPub === "null"
     const useOnlyLiquidityProvider = chooseEnvBool("USE_ONLY_LIQUIDITY_PROVIDER", dbEnv, false, addToDb)
 
-    return { liquidityProviderPub, useOnlyLiquidityProvider, disableLiquidityProvider, providerRelayUrl }
+    return {
+        liquidityProviderPub: resolved.liquidityProviderPub,
+        useOnlyLiquidityProvider,
+        disableLiquidityProvider,
+        providerRelayUrl: resolved.providerRelayUrl,
+    }
+}
+
+const resolveConfiguredProvider = (
+    providerNprofile: string,
+    ctx: {
+        explicitEnv?: string
+        savedProfile?: string
+        deprecatedPubkeys: ReadonlySet<string>
+        migrations: ReturnType<typeof getBootstrapMigrations>
+        dbEnv: Record<string, string | undefined>
+        addToDb?: EnvCacher
+    },
+) => {
+    const configuredProvider = decodeNprofile(providerNprofile)
+    const deprecatedProvider = ctx.deprecatedPubkeys.has(configuredProvider.liquidityProviderPub)
+    const repoint = ctx.migrations.get(configuredProvider.liquidityProviderPub)
+    const effectiveProfile = repoint?.nprofile ?? providerNprofile
+    const shouldPersistDefault = !ctx.savedProfile && !deprecatedProvider
+    if ((repoint || ctx.explicitEnv || shouldPersistDefault) && ctx.dbEnv.PROVIDER_NPROFILE !== effectiveProfile) {
+        ctx.addToDb?.("PROVIDER_NPROFILE", effectiveProfile)
+    }
+    return {
+        liquidityProviderPub: repoint?.pubkey ?? configuredProvider.liquidityProviderPub,
+        providerRelayUrl: deprecatedProvider ? repoint?.relayUrl ?? "" : configuredProvider.providerRelayUrl,
+    }
 }
 
 const decodeNprofile = (nprofile: string) => {
@@ -203,41 +304,80 @@ export type SwapsSettings = {
 
 export const LoadSwapsSettingsFromEnv = (dbEnv: Record<string, string | undefined>, addToDb?: EnvCacher): SwapsSettings => {
     return {
-        boltzHttpUrl: chooseEnv("BOLTZ_HTTP_URL", dbEnv, "https://swaps.zeuslsp.com/api", addToDb),
-        boltzWebSocketUrl: chooseEnv("BOLTZ_WEBSOCKET_URL", dbEnv, "wss://swaps.zeuslsp.com/api", addToDb),
-        boltsHttpUrlAlt: chooseEnv("BOLTZ_HTTP_URL_ALT", dbEnv, "https://api.boltz.exchange/", addToDb),
-        boltsWebSocketUrlAlt: chooseEnv("BOLTZ_WEBSOCKET_URL_ALT", dbEnv, "wss://api.boltz.exchange/", addToDb),
-        enableSwaps: chooseEnvBool("ENABLE_SWAPS", dbEnv, false, addToDb)
+        boltzHttpUrl: chooseEnv("BOLTZ_HTTP_URL", dbEnv, "https://satsrouting.exchange", addToDb),
+        boltzWebSocketUrl: chooseEnv("BOLTZ_WEBSOCKET_URL", dbEnv, "wss://satsrouting.exchange", addToDb),
+        boltsHttpUrlAlt: chooseEnv("BOLTZ_HTTP_URL_ALT", dbEnv, "", addToDb),
+        boltsWebSocketUrlAlt: chooseEnv("BOLTZ_WEBSOCKET_URL_ALT", dbEnv, "", addToDb),
+        enableSwaps: chooseEnvBool("ENABLE_SWAPS", dbEnv, true, addToDb),
+    }
+}
+
+export type BackupSettings = {
+    cloudEnabled: boolean
+    sftpEnabled: boolean
+    sftpHost: string
+    sftpUser: string
+    sftpPass: string
+    sftpPort: number
+    sftpHostFingerprint: string
+    localPath: string
+}
+
+export const LoadBackupSettingsFromEnv = (dbEnv: Record<string, string | undefined>, addToDb?: EnvCacher): BackupSettings => {
+    return {
+        cloudEnabled: chooseEnvBool("BACKUP_CLOUD_ENABLED", dbEnv, false, addToDb),
+        sftpEnabled: chooseEnvBool("BACKUP_SFTP_ENABLED", dbEnv, false, addToDb),
+        sftpHost: chooseEnv("BACKUP_SFTP_HOST", dbEnv, "backup.lightning.pub", addToDb),
+        sftpUser: chooseEnv("BACKUP_SFTP_USER", dbEnv, "", addToDb),
+        sftpPass: chooseEnv("BACKUP_SFTP_PASS", dbEnv, "", addToDb),
+        sftpPort: chooseEnvInt("BACKUP_SFTP_PORT", dbEnv, 22, addToDb),
+        sftpHostFingerprint: chooseEnv("BACKUP_SFTP_HOST_FINGERPRINT", dbEnv, "", addToDb),
+        localPath: chooseEnv("BACKUP_LOCAL_PATH", dbEnv, "", addToDb),
     }
 }
 
 
 
 
-export const LoadSecondLndSettingsFromEnv = (): LndNodeSettings => {
+export const LoadBobLndSettingsFromEnv = (): LndNodeSettings => {
     return {
-        lndAddr: EnvMustBeNonEmptyString("LND_OTHER_ADDR"),
-        lndCertPath: EnvMustBeNonEmptyString("LND_OTHER_CERT_PATH"),
-        lndMacaroonPath: EnvMustBeNonEmptyString("LND_OTHER_MACAROON_PATH")
+        lndAddr: EnvMustBeNonEmptyString("LND_BOB_ADDR"),
+        lndCertPath: EnvMustBeNonEmptyString("LND_BOB_CERT_PATH"),
+        lndMacaroonPath: EnvMustBeNonEmptyString("LND_BOB_MACAROON_PATH"),
     }
 }
 
-export const LoadThirdLndSettingsFromEnv = (): LndNodeSettings => {
+export const LoadCarolLndSettingsFromEnv = (): LndNodeSettings => {
 
     return {
-        lndAddr: EnvMustBeNonEmptyString("LND_THIRD_ADDR"),
-        lndCertPath: EnvMustBeNonEmptyString("LND_THIRD_CERT_PATH"),
-        lndMacaroonPath: EnvMustBeNonEmptyString("LND_THIRD_MACAROON_PATH")
+        lndAddr: EnvMustBeNonEmptyString("LND_CAROL_ADDR"),
+        lndCertPath: EnvMustBeNonEmptyString("LND_CAROL_CERT_PATH"),
+        lndMacaroonPath: EnvMustBeNonEmptyString("LND_CAROL_MACAROON_PATH"),
     }
 }
 
-export const LoadFourthLndSettingsFromEnv = (): LndNodeSettings => {
+export const LoadDaveLndSettingsFromEnv = (): LndNodeSettings => {
 
     return {
-        lndAddr: EnvMustBeNonEmptyString("LND_FOURTH_ADDR"),
-        lndCertPath: EnvMustBeNonEmptyString("LND_FOURTH_CERT_PATH"),
-        lndMacaroonPath: EnvMustBeNonEmptyString("LND_FOURTH_MACAROON_PATH")
+        lndAddr: EnvMustBeNonEmptyString("LND_DAVE_ADDR"),
+        lndCertPath: EnvMustBeNonEmptyString("LND_DAVE_CERT_PATH"),
+        lndMacaroonPath: EnvMustBeNonEmptyString("LND_DAVE_MACAROON_PATH"),
     }
+}
+
+export const LoadEliotLndSettingsFromEnv = (): [LndNodeSettings, LndNodeSettings] => {
+    return [
+        {
+            lndAddr: EnvMustBeNonEmptyString("LND_ELIOT_ADDR"),
+            lndCertPath: EnvMustBeNonEmptyString("LND_ELIOT_CERT_PATH"),
+            lndMacaroonPath: EnvMustBeNonEmptyString("LND_ELIOT_MACAROON_PATH"),
+        },
+        {
+            lndAddr: EnvMustBeNonEmptyString("LND_ELIOT2_ADDR"),
+            lndCertPath: EnvMustBeNonEmptyString("LND_ELIOT2_CERT_PATH"),
+            lndMacaroonPath: EnvMustBeNonEmptyString("LND_ELIOT2_MACAROON_PATH"),
+        }
+    ]
 }
 
 export const LoadBitcoinCoreSettingsFromEnv = (): BitcoinCoreSettings => {

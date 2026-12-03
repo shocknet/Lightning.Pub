@@ -5,7 +5,9 @@ import { getLogger } from '../helpers/logger.js';
 import EventsLogManager from './eventsLog.js';
 import { StorageInterface } from './db/storageInterface.js';
 import { UserAccess } from './entity/UserAccess.js';
-import { LessThan, MoreThan } from 'typeorm';
+import { In, LessThan } from 'typeorm';
+import { BalanceRow, mapBalanceBackupRow } from '../backup/segments.js';
+import { InsufficientBalanceError } from '../main/invoicePaymentErrors.js';
 export default class {
     dbs: StorageInterface
     eventsLog: EventsLogManager
@@ -14,7 +16,34 @@ export default class {
         this.eventsLog = eventsLog
     }
 
+
+    async ExportBalances(txId?: string): Promise<BalanceRow[]> {
+        const users = await this.dbs.Find<User>('User', {}, txId)
+        return users.map(mapBalanceBackupRow)
+    }
+
+    async RestoreBalances(balances: BalanceRow[], txId: string): Promise<number> {
+        let restoredUsers = 0;
+        for (const user of balances) {
+            try {
+                await this.dbs.CreateAndSave<User>('User', {
+                    user_id: user.user_id,
+                    balance_sats: user.balance_sats,
+                    locked: user.locked,
+                }, txId)
+                restoredUsers++;
+            } catch (error: any) {
+                getLogger({ component: "backupRestore" })("error restoring user", error.message)
+            }
+        }
+        return restoredUsers;
+
+    }
+
     async AddUser(balance: number, txId: string): Promise<User> {
+        if (!Number.isSafeInteger(balance) || balance < 0) {
+            throw new Error("balance must be a non-negative integer number of sats")
+        }
         if (balance && process.env.ALLOW_BALANCE_MIGRATION !== 'true') {
             throw new Error("balance migration is not allowed")
         }
@@ -23,6 +52,23 @@ export default class {
             user_id: crypto.randomBytes(32).toString('hex'),
             balance_sats: balance
         }, txId)
+    }
+
+    async GetUsers(filter: {
+        skip?: number
+        take?: number
+        sortBy?: 'updated_at' | 'balance' | 'user_id' | 'last_seen'
+        sortDir?: 'ASC' | 'DESC'
+    }): Promise<{ users: User[], total: number }> {
+        const take = filter.take || 20
+        const dir: 'ASC' | 'DESC' = filter.sortDir === 'ASC' ? 'ASC' : 'DESC'
+        if (filter.sortBy === 'last_seen') {
+            const [users, total] = await this.dbs.FindUsersByLastSeen<User>(filter.skip, take, dir)
+            return { users, total }
+        }
+        const order = userOrderFor(filter.sortBy, dir)
+        const [users, total] = await this.dbs.FindAndCount<User>('User', { skip: filter.skip, take, order })
+        return { users, total }
     }
 
     /*     async AddBasicUser(name: string, secret: string): Promise<UserBasicAuth> {
@@ -112,7 +158,7 @@ export default class {
         const user = await this.GetUser(userId, txId)
         if (!user || user.balance_sats < decrement) {
             getLogger({ userId: userId, component: "balanceUpdates" })("not enough balance to decrement")
-            throw new Error("not enough balance to decrement")
+            throw new InsufficientBalanceError()
         }
         const affected = await this.dbs.Decrement<User>('User', { user_id: userId, balance_sats: user.balance_sats }, "balance_sats", decrement, txId)
         if (!affected) {
@@ -126,6 +172,14 @@ export default class {
     async UpdateUser(userId: string, update: Partial<User>, txId?: string) {
         const user = await this.GetUser(userId, txId)
         await this.dbs.Update<User>('User', user.serial_id, update, txId)
+    }
+
+    async GetLastSeenForUsers(userIds: string[], txId?: string): Promise<Map<string, number>> {
+        const seen = new Map<string, number>()
+        if (userIds.length === 0) return seen
+        const rows = await this.dbs.Find<UserAccess>('UserAccess', { where: { user_id: In(userIds) } }, txId)
+        for (const row of rows) seen.set(row.user_id, row.last_seen_at_unix)
+        return seen
     }
 
     async UpsertUserAccess(userId: string, lastSeenAtUnix: number, txId?: string) {
@@ -142,4 +196,13 @@ export default class {
     async DeleteUserAccess(userId: string, txId?: string) {
         return this.dbs.Delete<UserAccess>('UserAccess', { user_id: userId }, txId)
     }
+}
+
+function userOrderFor(
+    sortBy: 'updated_at' | 'balance' | 'user_id' | undefined,
+    dir: 'ASC' | 'DESC'
+): Record<string, 'ASC' | 'DESC'> {
+    if (sortBy === 'balance') return { balance_sats: dir, serial_id: dir }
+    if (sortBy === 'user_id') return { user_id: dir, serial_id: dir }
+    return { updated_at: dir, serial_id: dir }
 }
