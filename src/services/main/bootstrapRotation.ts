@@ -2,7 +2,7 @@ import { nip19 } from "nostr-tools"
 import type Storage from "../storage/index.js"
 
 const RELEASE_DEPRECATED_BOOTSTRAP_PUBKEY = "76ed45f00cea7bac59d8d0b7d204848f5319d7b96c140ffb6fcbaaab0a13d44e"
-const RELEASE_BOOTSTRAP_MIGRATION = ""
+const RELEASE_BOOTSTRAP_MIGRATION = "npub1wmk5tuqvafa6ckwc6zmaypyy3af3n4aeds2ql7m0ew42kzsn638q750vrm=nprofile1qyd8wumn8ghj7um5wfn8y7fwwd5x7cmt9ehx2arhdaexkqpqtdthkra4gxe6t4ts9v5cmcqyr38nythcaf2tx3jtru3therj2euq0q85v2"
 
 type BootstrapMigration = { nprofile: string, pubkey: string, relayUrl: string }
 
