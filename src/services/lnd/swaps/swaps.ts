@@ -32,6 +32,7 @@ import {
 
 const CLAIM_FEE_BUMP_WINDOW_BLOCKS = 6
 const CLAIM_FEE_BUMP_CONFIRMATION_BUFFER = 2
+const DEFAULT_REFUND_CONFIRMATIONS_TIMEOUT_MS = 2_500
 
 type AttemptedLockupReconciliation = 'confirmed' | 'unconfirmed' | 'not_broadcast'
 
@@ -248,6 +249,45 @@ export class Swaps {
 
     isSwapActive = (swapOperationId: string): boolean => Boolean(this.waitingSwaps[swapOperationId])
 
+    refundConfirmationsLookupTimeoutMs = DEFAULT_REFUND_CONFIRMATIONS_TIMEOUT_MS
+
+    private lookupRefundConfirmations = async (refundTxId: string, deadlineUnixMs: number): Promise<number | undefined> => {
+        if (!refundTxId || !this.lnd || typeof this.lnd.GetTx !== 'function') {
+            return undefined
+        }
+        try {
+            const tx = await this.lnd.GetTx(refundTxId, deadlineUnixMs)
+            if (tx?.txHash && tx.txHash.toLowerCase() === refundTxId.toLowerCase()) {
+                const confs = Number(tx.numConfirmations ?? 0)
+                if (Number.isFinite(confs) && confs >= 0) {
+                    return Math.floor(confs)
+                }
+            }
+        } catch (err: any) {
+            this.log("failed to look up refund confirmations", {
+                refundTxId,
+                error: err?.message || err,
+            })
+        }
+        return undefined
+    }
+
+    private lookupRefundConfirmationsMap = async (swaps: InvoiceSwap[]): Promise<Map<string, number>> => {
+        const txIds = [...new Set(swaps.map(s => s.refund_tx_id).filter((id): id is string => Boolean(id)))]
+        const resolved = new Map<string, number>()
+        if (txIds.length === 0) {
+            return resolved
+        }
+        const deadlineUnixMs = Date.now() + this.refundConfirmationsLookupTimeoutMs
+        await Promise.all(txIds.map(async (txId) => {
+            const confs = await this.lookupRefundConfirmations(txId, deadlineUnixMs)
+            if (confs !== undefined) {
+                resolved.set(txId, confs)
+            }
+        }))
+        return resolved
+    }
+
     ListInvoiceSwaps = async (appUserId: string, source: SwapActorSource = 'user'): Promise<Types.InvoiceSwapsList> => {
         assertSwapActor(appUserId, source)
         const info = await this.lnd.GetInfo()
@@ -275,11 +315,16 @@ export class Swaps {
             }
             return s
         }))
+        const refundConfs = await this.lookupRefundConfirmationsMap([...completedSwaps, ...reconciledPending])
+        const refundConfField = (refundTxId: string) => {
+            const confs = refundTxId ? refundConfs.get(refundTxId) : undefined
+            return confs !== undefined ? { refund_confirmations: confs } : {}
+        }
         const quotes: Types.InvoiceSwapOperation[] = reconciledPending.map(s => ({
             quote: this.mapInvoiceSwapQuote(s),
             ...(s.refund_address ? { refund_address: s.refund_address } : {}),
             ...(s.refund_at_unix ? { refund_at_unix: s.refund_at_unix } : {}),
-            ...(s.refund_tx_id ? { refund_tx_id: s.refund_tx_id } : {}),
+            ...(s.refund_tx_id ? { refund_tx_id: s.refund_tx_id, ...refundConfField(s.refund_tx_id) } : {}),
         }))
         const operations: Types.InvoiceSwapOperation[] = completedSwaps.map(s => ({
             quote: this.mapInvoiceSwapQuote(s),
@@ -288,6 +333,7 @@ export class Swaps {
             refund_address: s.refund_address,
             refund_at_unix: s.refund_at_unix,
             refund_tx_id: s.refund_tx_id,
+            ...refundConfField(s.refund_tx_id),
         }))
         return {
             current_block_height: currentBlockHeight,

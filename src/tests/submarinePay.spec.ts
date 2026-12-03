@@ -1,5 +1,11 @@
 import { Transaction, address } from 'bitcoinjs-lib'
 import { randomBytes } from 'crypto'
+import * as grpc from '@grpc/grpc-js'
+import { GrpcTransport } from '@protobuf-ts/grpc-transport'
+import { WalletKitClient } from '../../proto/lnd/walletkit.client.js'
+import { GetTransactionRequest } from '../../proto/lnd/walletkit.js'
+import { Transaction as LndTransaction } from '../../proto/lnd/lightning.js'
+import LND from '../services/lnd/lnd.js'
 import { Swaps } from '../services/lnd/swaps/swaps.js'
 import { ADMIN_SWAP_ACTOR, ADMIN_SWAP_OWNER_ID } from '../services/lnd/swaps/swapOwnership.js'
 import { checkSubmarineTimeout, MIN_SUBMARINE_TIMEOUT_BLOCKS, SubmarineSwaps } from '../services/lnd/swaps/submarineSwaps.js'
@@ -51,6 +57,7 @@ export default async (T: StorageTestBase) => {
     await testClockAdvanceDuringTipLookupIsRejectedBeforeBroadcast(T)
     await testDefinitiveRejectionRequiresFreshQuoteOnRestartAndHidesTxId(T)
     await testAmbiguousRpcFailureReconcilesWithLndBeforeRetry(T)
+    await testGetTxEnforcesGrpcDeadline(T)
 }
 
 function dummyTxHex(tag: string, amount = LOCKUP_SATS) {
@@ -966,10 +973,67 @@ const testFreshnessRecheckAndPendingRefundListing = async (T: StorageTestBase) =
     T.expect(found?.refund_tx_id).to.equal(TX_B)
     T.expect(found?.refund_address).to.equal(DEST)
     T.expect(found?.refund_at_unix).to.be.greaterThan(0)
+    // Without GetTx or when lookup fails, refund_confirmations is omitted (unavailable, NOT 0)
+    T.expect(found?.refund_confirmations).to.equal(undefined)
+
+    // Completed failed swap with a confirmed refund tx vs explicit 0-conf vs lookup error vs shared timeout
+    const completedRefunded = await T.storage.paymentStorage.AddInvoiceSwap(invoiceSwap(userId, {
+        payment_hash: randomBytes(32).toString('hex'),
+        timeout_block_height: 5,
+    }))
+    const unconfirmedRefund = await T.storage.paymentStorage.AddInvoiceSwap(invoiceSwap(userId, {
+        payment_hash: randomBytes(32).toString('hex'),
+        timeout_block_height: 5,
+    }))
+    const slowRefundTx = 'cc'.repeat(32)
+    T.expect(await T.storage.paymentStorage.SetInvoiceSwapTxId(completedRefunded.swap_operation_id, TX_A, 1_000, LOCKUP_A)).to.equal(1)
+    await T.storage.paymentStorage.FailInvoiceSwap(completedRefunded.swap_operation_id, 'invoice.failedToPay')
+    await T.storage.paymentStorage.UpdateRefundInvoiceSwap(completedRefunded.swap_operation_id, DEST, TX_B, LOCKUP_B)
+    T.expect(await T.storage.paymentStorage.SetInvoiceSwapTxId(unconfirmedRefund.swap_operation_id, TX_A, 1_000, LOCKUP_A)).to.equal(1)
+    await T.storage.paymentStorage.UpdateRefundInvoiceSwap(unconfirmedRefund.swap_operation_id, DEST, slowRefundTx, LOCKUP_B)
+
+    // Explicit 0 confs vs confirmed confs
+    swaps.SetLnd({
+        GetInfo: async () => ({ syncedToChain: true, blockHeight: 5 }),
+        GetTx: async (txid: string) => {
+            if (txid === TX_B) return { txHash: TX_B, numConfirmations: 12 }
+            if (txid === slowRefundTx) return { txHash: slowRefundTx, numConfirmations: 0 }
+            throw new Error('not found')
+        },
+    } as any)
+    const listedWithConfs = await swaps.ListInvoiceSwaps(userId)
+    const pendingWithConfs = listedWithConfs.swaps.find(s => s.quote.swap_operation_id === pendingRefunded.swap_operation_id)
+    const completedWithConfs = listedWithConfs.swaps.find(s => s.quote.swap_operation_id === completedRefunded.swap_operation_id)
+    const zeroConfFound = listedWithConfs.swaps.find(s => s.quote.swap_operation_id === unconfirmedRefund.swap_operation_id)
+    T.expect(pendingWithConfs?.refund_confirmations).to.equal(12)
+    T.expect(completedWithConfs?.refund_confirmations).to.equal(12)
+    T.expect(zeroConfFound?.refund_confirmations).to.equal(0)
+
+    // Shared gRPC deadline is passed to every GetTx call; a DEADLINE_EXCEEDED omits confirmations without failing the list
+    swaps.refundConfirmationsLookupTimeoutMs = 2_500
+    const seenDeadlines: number[] = []
+    swaps.SetLnd({
+        GetInfo: async () => ({ syncedToChain: true, blockHeight: 5 }),
+        GetTx: async (txid: string, deadlineUnixMs?: number) => {
+            if (deadlineUnixMs !== undefined) seenDeadlines.push(deadlineUnixMs)
+            if (txid === TX_B) return { txHash: TX_B, numConfirmations: 12 }
+            throw new Error('DEADLINE_EXCEEDED: deadline exceeded')
+        },
+    } as any)
+    const beforeCall = Date.now()
+    const listedWithDeadline = await swaps.ListInvoiceSwaps(userId)
+    T.expect(seenDeadlines.length).to.equal(2)
+    T.expect(seenDeadlines[0]).to.equal(seenDeadlines[1])
+    T.expect(seenDeadlines[0]).to.be.at.least(beforeCall + 2_400)
+    T.expect(seenDeadlines[0]).to.be.at.most(beforeCall + 3_500)
+    T.expect(listedWithDeadline.swaps.find(s => s.quote.swap_operation_id === completedRefunded.swap_operation_id)?.refund_confirmations).to.equal(12)
+    T.expect(listedWithDeadline.swaps.find(s => s.quote.swap_operation_id === unconfirmedRefund.swap_operation_id)?.refund_confirmations).to.equal(undefined)
 
     await T.storage.paymentStorage.DeleteInvoiceSwap(live.swap_operation_id)
     await T.storage.paymentStorage.DeleteInvoiceSwap(pendingRefunded.swap_operation_id)
-    T.d('freshness recheck rejected too-close quote and ListInvoiceSwaps preserved pending refund metadata')
+    await T.storage.paymentStorage.DeleteInvoiceSwap(completedRefunded.swap_operation_id)
+    await T.storage.paymentStorage.DeleteInvoiceSwap(unconfirmedRefund.swap_operation_id)
+    T.d('freshness recheck rejected too-close quote and ListInvoiceSwaps preserved pending refund metadata and bounded confirmation lookups')
 }
 
 const testStagedUnbroadcastSwapDoesNotBroadcastAfterExpiryOnResumeOrRetry = async (T: StorageTestBase) => {
@@ -1298,4 +1362,66 @@ const testAmbiguousRpcFailureReconcilesWithLndBeforeRetry = async (T: StorageTes
 
     await T.storage.paymentStorage.DeleteInvoiceSwap(row.swap_operation_id)
     T.d('ambiguous RPC failure reconciled with LND before retry, refused expired unconfirmed broadcast, and promoted confirmed lockup')
+}
+
+const testGetTxEnforcesGrpcDeadline = async (T: StorageTestBase) => {
+    T.d('starting LND.GetTx enforces absolute gRPC deadline via GrpcTransport timeout option')
+    const server = new grpc.Server()
+    const pendingTimers: ReturnType<typeof setTimeout>[] = []
+    server.addService({
+        GetTransaction: {
+            path: '/walletrpc.WalletKit/GetTransaction',
+            requestStream: false,
+            responseStream: false,
+            requestSerialize: (req: GetTransactionRequest) => Buffer.from(GetTransactionRequest.toBinary(req)),
+            requestDeserialize: (buf: Buffer) => GetTransactionRequest.fromBinary(buf),
+            responseSerialize: (res: LndTransaction) => Buffer.from(LndTransaction.toBinary(res)),
+            responseDeserialize: (buf: Buffer) => LndTransaction.fromBinary(buf),
+        },
+    } as any, {
+        GetTransaction: (call: grpc.ServerUnaryCall<GetTransactionRequest, LndTransaction>, cb: grpc.sendUnaryData<LndTransaction>) => {
+            const txid = call.request.txid
+            const reply = () => cb(null, LndTransaction.create({ txHash: txid, numConfirmations: 7 }))
+            if (txid === TX_A) {
+                reply()
+                return
+            }
+            const t = setTimeout(reply, 350)
+            t.unref?.()
+            pendingTimers.push(t)
+        },
+    })
+    const port = await new Promise<number>((resolve, reject) => {
+        server.bindAsync('127.0.0.1:0', grpc.ServerCredentials.createInsecure(), (err, boundPort) => {
+            if (err) reject(err)
+            else resolve(boundPort)
+        })
+    })
+    const transport = new GrpcTransport({
+        host: `127.0.0.1:${port}`,
+        channelCredentials: grpc.credentials.createInsecure(),
+    })
+    const fakeLnd = Object.create(LND.prototype) as LND
+    fakeLnd.walletKit = new WalletKitClient(transport)
+    try {
+        const fast = await fakeLnd.GetTx(TX_A, Date.now() + 2_000)
+        T.expect(fast.txHash).to.equal(TX_A)
+        T.expect(fast.numConfirmations).to.equal(7)
+
+        const startedAt = Date.now()
+        let errCode = ''
+        try {
+            await fakeLnd.GetTx(TX_B, Date.now() + 60)
+        } catch (err: any) {
+            errCode = String(err?.code || err?.message || err)
+        }
+        const elapsedMs = Date.now() - startedAt
+        T.expect(errCode).to.include('DEADLINE_EXCEEDED')
+        T.expect(elapsedMs).to.be.lessThan(250)
+    } finally {
+        for (const t of pendingTimers) clearTimeout(t)
+        transport.close()
+        server.forceShutdown()
+    }
+    T.d('LND.GetTx enforced real gRPC DEADLINE_EXCEEDED against delayed WalletKit server')
 }

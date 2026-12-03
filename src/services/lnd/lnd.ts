@@ -1382,8 +1382,11 @@ export default class {
         })
     }
 
-    async GetTx(txid: string) {
-        const res = await this.walletKit.getTransaction({ txid }, DeadLineMetadata())
+    async GetTx(txid: string, deadlineUnixMs?: number) {
+        const opts = deadlineUnixMs !== undefined
+            ? { timeout: new Date(deadlineUnixMs) }
+            : DeadLineMetadata()
+        const res = await this.walletKit.getTransaction({ txid }, opts)
         return res.response
     }
 

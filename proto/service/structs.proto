@@ -1202,6 +1202,7 @@ message InvoiceSwapOperation {
     optional string refund_address = 7;
     optional int64 refund_at_unix = 8;
     optional string refund_tx_id = 9;
+    optional int64 refund_confirmations = 10;
 }
 
 message InvoiceSwapsList {

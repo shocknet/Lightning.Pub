@@ -1693,6 +1693,7 @@ The nostr server will send back a message response, and inside the body there wi
   - __quote__: _[InvoiceSwapQuote](#InvoiceSwapQuote)_
   - __refund_address__: _string_ *this field is optional
   - __refund_at_unix__: _number_ *this field is optional
+  - __refund_confirmations__: _number_ *this field is optional
   - __refund_tx_id__: _string_ *this field is optional
 
 ### InvoiceSwapQuote
