@@ -3,7 +3,7 @@ import { DEFAULT_ENROLL_POW_BITS, ENROLL_MAX_DELTA_MS } from '../CLINK/clinkCons
 import os from 'os'
 import path from 'path'
 import { nip19 } from '@shocknet/clink-sdk'
-import { getBootstrapMigration, getDeprecatedBootstrapPubkey, getDeprecatedBootstrapPubkeys } from './bootstrapRotation.js'
+import { getBootstrapMigrations, getDeprecatedBootstrapPubkeys } from './bootstrapRotation.js'
 
 export type ServiceFeeSettings = {
     serviceFee: number
@@ -207,16 +207,16 @@ const DEFAULT_PROVIDER_NPROFILE = "nprofile1qyd8wumn8ghj7um5wfn8y7fwwd5x7cmt9ehx
 export type LiquiditySettingsOptions = {
     trackedPubProviders?: string[]
     defaultProviderNprofile?: string
+    releaseBootstrapMigration?: string
 }
 
 const resolveDeprecatedTrackedProvider = (
     trackedDeprecatedPub: string,
-    deprecatedPubkey: string,
-    migration: ReturnType<typeof getBootstrapMigration>,
+    migrations: ReturnType<typeof getBootstrapMigrations>,
     dbEnv: Record<string, string | undefined>,
     addToDb?: EnvCacher,
 ) => {
-    const repoint = trackedDeprecatedPub === deprecatedPubkey ? migration : undefined
+    const repoint = migrations.get(trackedDeprecatedPub)
     if (repoint && dbEnv.PROVIDER_NPROFILE !== repoint.nprofile) {
         addToDb?.("PROVIDER_NPROFILE", repoint.nprofile)
     }
@@ -231,18 +231,17 @@ export const LoadLiquiditySettingsFromEnv = (
     addToDb?: EnvCacher,
     opts?: LiquiditySettingsOptions,
 ): LiquiditySettings => {
-    const deprecatedPubkey = getDeprecatedBootstrapPubkey()
     const deprecatedPubkeys = getDeprecatedBootstrapPubkeys()
-    const migration = getBootstrapMigration(deprecatedPubkey)
+    const migrations = getBootstrapMigrations(opts?.releaseBootstrapMigration)
     const explicitEnv = process.env.PROVIDER_NPROFILE?.trim()
     const savedProfile = dbEnv.PROVIDER_NPROFILE?.trim()
     const trackedDeprecatedPub = opts?.trackedPubProviders?.find(pub => deprecatedPubkeys.has(pub))
 
     const resolved = (!explicitEnv && !savedProfile && trackedDeprecatedPub)
-        ? resolveDeprecatedTrackedProvider(trackedDeprecatedPub, deprecatedPubkey, migration, dbEnv, addToDb)
+        ? resolveDeprecatedTrackedProvider(trackedDeprecatedPub, migrations, dbEnv, addToDb)
         : resolveConfiguredProvider(
             explicitEnv || savedProfile || opts?.defaultProviderNprofile || DEFAULT_PROVIDER_NPROFILE,
-            { explicitEnv, savedProfile, deprecatedPubkey, deprecatedPubkeys, migration, dbEnv, addToDb },
+            { explicitEnv, savedProfile, deprecatedPubkeys, migrations, dbEnv, addToDb },
         )
 
     const disableLiquidityProvider = chooseEnvBool("DISABLE_LIQUIDITY_PROVIDER", dbEnv, false, addToDb) || resolved.liquidityProviderPub === "null"
@@ -261,16 +260,15 @@ const resolveConfiguredProvider = (
     ctx: {
         explicitEnv?: string
         savedProfile?: string
-        deprecatedPubkey: string
         deprecatedPubkeys: ReadonlySet<string>
-        migration: ReturnType<typeof getBootstrapMigration>
+        migrations: ReturnType<typeof getBootstrapMigrations>
         dbEnv: Record<string, string | undefined>
         addToDb?: EnvCacher
     },
 ) => {
     const configuredProvider = decodeNprofile(providerNprofile)
     const deprecatedProvider = ctx.deprecatedPubkeys.has(configuredProvider.liquidityProviderPub)
-    const repoint = configuredProvider.liquidityProviderPub === ctx.deprecatedPubkey ? ctx.migration : undefined
+    const repoint = ctx.migrations.get(configuredProvider.liquidityProviderPub)
     const effectiveProfile = repoint?.nprofile ?? providerNprofile
     const shouldPersistDefault = !ctx.savedProfile && !deprecatedProvider
     if ((repoint || ctx.explicitEnv || shouldPersistDefault) && ctx.dbEnv.PROVIDER_NPROFILE !== effectiveProfile) {

@@ -2,18 +2,20 @@ import { nip19 } from "nostr-tools"
 import type Storage from "../storage/index.js"
 
 const RELEASE_DEPRECATED_BOOTSTRAP_PUBKEY = "76ed45f00cea7bac59d8d0b7d204848f5319d7b96c140ffb6fcbaaab0a13d44e"
-const RELEASE_DEPRECATED_BOOTSTRAP_NPUB = nip19.npubEncode(RELEASE_DEPRECATED_BOOTSTRAP_PUBKEY)
 const RELEASE_BOOTSTRAP_MIGRATION = ""
 
-export const getDeprecatedBootstrapPubkey = () => {
-    const npub = process.env.DEPRECATED_BOOTSTRAP_NPUB?.trim() || RELEASE_DEPRECATED_BOOTSTRAP_NPUB
+type BootstrapMigration = { nprofile: string, pubkey: string, relayUrl: string }
+
+const getConfiguredDeprecatedBootstrapPubkey = () => {
+    const npub = process.env.DEPRECATED_BOOTSTRAP_NPUB?.trim()
+    if (!npub) return RELEASE_DEPRECATED_BOOTSTRAP_PUBKEY
     const decoded = nip19.decode(npub)
     if (decoded.type !== "npub") throw new Error("DEPRECATED_BOOTSTRAP_NPUB must be an npub")
     return decoded.data
 }
 
 export const getDeprecatedBootstrapPubkeys = (): ReadonlySet<string> =>
-    new Set([RELEASE_DEPRECATED_BOOTSTRAP_PUBKEY, getDeprecatedBootstrapPubkey()])
+    new Set([RELEASE_DEPRECATED_BOOTSTRAP_PUBKEY, getConfiguredDeprecatedBootstrapPubkey()])
 
 export const isDeprecatedBootstrapPubkey = (pubkey: string | null | undefined): boolean =>
     !!pubkey && getDeprecatedBootstrapPubkeys().has(pubkey)
@@ -31,35 +33,54 @@ export const assertNoDeprecatedServiceKey = (
     }
 }
 
-export const getBootstrapMigration = (deprecatedPubkey: string) => {
-    const migration = (process.env.BOOTSTRAP_MIGRATION ?? RELEASE_BOOTSTRAP_MIGRATION).trim()
+const parseBootstrapMigration = (
+    migration: string | undefined,
+    expectedSource: string,
+    setting: string,
+    sourceSetting: string,
+): BootstrapMigration | undefined => {
+    migration = migration?.trim()
     if (!migration) return
     const [from, nprofile, extra] = migration.split("=").map(value => value.trim())
     if (!from || !nprofile || extra !== undefined) {
-        throw new Error("BOOTSTRAP_MIGRATION must have the form old_npub=new_nprofile")
+        throw new Error(`${setting} must have the form old_npub=new_nprofile`)
     }
     const source = nip19.decode(from)
     const target = nip19.decode(nprofile)
-    if (source.type !== "npub" || source.data !== deprecatedPubkey) {
-        throw new Error("BOOTSTRAP_MIGRATION must start with DEPRECATED_BOOTSTRAP_NPUB")
+    if (source.type !== "npub" || source.data !== expectedSource) {
+        throw new Error(`${setting} must start with ${sourceSetting}`)
     }
-    if (target.type !== "nprofile" || target.data.pubkey === deprecatedPubkey ||
-        isDeprecatedBootstrapPubkey(target.data.pubkey) ||
+    if (target.type !== "nprofile" || isDeprecatedBootstrapPubkey(target.data.pubkey) ||
         !target.data.relays?.length || target.data.relays.some(relay => !URL.canParse(relay) || !/^wss?:\/\//.test(relay))) {
-        throw new Error("BOOTSTRAP_MIGRATION must point to a different nprofile with valid relay URLs")
+        throw new Error(`${setting} must point to a different nprofile with valid relay URLs`)
     }
     return { nprofile, pubkey: target.data.pubkey, relayUrl: target.data.relays[0] }
 }
 
+export const getBootstrapMigrations = (releaseMigration = RELEASE_BOOTSTRAP_MIGRATION): ReadonlyMap<string, BootstrapMigration> => {
+    const configuredSource = getConfiguredDeprecatedBootstrapPubkey()
+    const release = parseBootstrapMigration(
+        releaseMigration, RELEASE_DEPRECATED_BOOTSTRAP_PUBKEY, "RELEASE_BOOTSTRAP_MIGRATION", "the deprecated release npub",
+    )
+    const configured = parseBootstrapMigration(
+        process.env.BOOTSTRAP_MIGRATION, configuredSource, "BOOTSTRAP_MIGRATION", "DEPRECATED_BOOTSTRAP_NPUB",
+    )
+    const migrations = new Map<string, BootstrapMigration>()
+    if (release) migrations.set(RELEASE_DEPRECATED_BOOTSTRAP_PUBKEY, release)
+    if (configured) migrations.set(configuredSource, configured)
+    return migrations
+}
+
 export const applyBootstrapMigration = async (storage: Storage, providerPubkey: string) => {
-    const deprecatedPubkey = getDeprecatedBootstrapPubkey()
-    const migration = getBootstrapMigration(deprecatedPubkey)
+    const migrations = getBootstrapMigrations()
 
     await storage.StartTransaction(async tx => {
         const apps = await storage.applicationStorage.GetApplications(tx)
         assertNoDeprecatedServiceKey(apps)
-        if (migration && providerPubkey === migration.pubkey) {
-            await storage.liquidityStorage.RotateTrackedPubProvider(deprecatedPubkey, migration.pubkey, tx)
+        for (const [source, migration] of migrations) {
+            if (providerPubkey === migration.pubkey) {
+                await storage.liquidityStorage.RotateTrackedPubProvider(source, migration.pubkey, tx)
+            }
         }
     }, "apply bootstrap migration")
 }
@@ -67,7 +88,5 @@ export const applyBootstrapMigration = async (storage: Storage, providerPubkey: 
 export const isMatchingBootstrapProvider = (recordedProviderPubkey: string | null | undefined, activeProviderPubkey: string | null | undefined): boolean => {
     if (!recordedProviderPubkey || !activeProviderPubkey) return false
     if (recordedProviderPubkey === activeProviderPubkey) return true
-    const deprecatedPubkey = getDeprecatedBootstrapPubkey()
-    const migration = getBootstrapMigration(deprecatedPubkey)
-    return !!migration && recordedProviderPubkey === deprecatedPubkey && activeProviderPubkey === migration.pubkey
+    return getBootstrapMigrations().get(recordedProviderPubkey)?.pubkey === activeProviderPubkey
 }

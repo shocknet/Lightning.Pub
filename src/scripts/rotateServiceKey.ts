@@ -45,9 +45,9 @@ Before rotation
 
 After rotation
 [ ] Store the pre-rotation database backup securely. It contains private keys and account data.
-[ ] Ship the printed values as release defaults/env in Pub and ShockWallet if this is their bootstrap provider.
+[ ] For the release bootstrap, set DEFAULT_PROVIDER_NPROFILE in settings.ts and RELEASE_BOOTSTRAP_MIGRATION in bootstrapRotation.ts from the Pub output. Ship the matching VITE_* values in ShockWallet. Keep the built-in deprecated key blocked.
 [ ] Repoint verified hosted bridge noffer and ndebit mappings. Keep vanity names and offer IDs. Refresh LNURL and zap metadata, and reissue shared CLINK links and invites.
-[ ] Start Pub and verify its new beacon, app.nprofile, admin access, and fresh backup. Keep public payment routes paused during checks.
+[ ] Start Pub and verify its new beacon, app.nprofile, admin access, and successful publication of a fresh backup. Keep public payment routes paused during checks.
 [ ] Verify an existing wallet and downstream Pub retain their account and balance. Reconcile pending payments and confirm fresh invoices and addresses belong to the expected node.
 [ ] Verify an existing Lightning Address settles to the correct account, then reopen payments. Keep the deprecated key blocked during any rollback.`
 

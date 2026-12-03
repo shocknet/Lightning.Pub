@@ -11,6 +11,53 @@ export const requires = "storage" as const
 
 const RELEASE_DEPRECATED_PUBKEY = "76ed45f00cea7bac59d8d0b7d204848f5319d7b96c140ffb6fcbaaab0a13d44e"
 
+const testReleaseMigrationWithPreservedEnv = () => {
+    const releaseOldNpub = nip19.npubEncode(RELEASE_DEPRECATED_PUBKEY)
+    const releaseOldProfile = nip19.nprofileEncode({ pubkey: RELEASE_DEPRECATED_PUBKEY, relays: ["wss://old-release.example"] })
+    const releasePubkey = getPublicKey(generateSecretKey())
+    const releaseProfile = nip19.nprofileEncode({ pubkey: releasePubkey, relays: ["wss://release.example"] })
+    const opts = {
+        releaseBootstrapMigration: `${releaseOldNpub}=${releaseProfile}`,
+        defaultProviderNprofile: releaseProfile,
+        trackedPubProviders: [RELEASE_DEPRECATED_PUBKEY],
+    }
+    const customOldPubkey = getPublicKey(generateSecretKey())
+    const customOldNpub = nip19.npubEncode(customOldPubkey)
+    const customOldProfile = nip19.nprofileEncode({ pubkey: customOldPubkey, relays: ["wss://old-custom.example"] })
+    const customPubkey = getPublicKey(generateSecretKey())
+    const customProfile = nip19.nprofileEncode({ pubkey: customPubkey, relays: ["wss://custom.example"] })
+
+    process.env.DEPRECATED_BOOTSTRAP_NPUB = customOldNpub
+    process.env.BOOTSTRAP_MIGRATION = "  "
+    process.env.PROVIDER_NPROFILE = releaseOldProfile
+    const persisted: Record<string, string> = {}
+    const cache = (key: string, value: string) => { persisted[key] = value }
+    assert.equal(LoadLiquiditySettingsFromEnv({}, cache, opts).liquidityProviderPub, releasePubkey)
+    assert.equal(persisted.PROVIDER_NPROFILE, releaseProfile)
+
+    delete process.env.PROVIDER_NPROFILE
+    delete process.env.BOOTSTRAP_MIGRATION
+    assert.equal(LoadLiquiditySettingsFromEnv({ PROVIDER_NPROFILE: releaseOldProfile }, undefined, opts).liquidityProviderPub, releasePubkey)
+    assert.equal(LoadLiquiditySettingsFromEnv({}, undefined, opts).liquidityProviderPub, releasePubkey)
+    assert.equal(LoadLiquiditySettingsFromEnv({ PROVIDER_NPROFILE: customProfile }, undefined, opts).liquidityProviderPub, customPubkey)
+    assert.equal(LoadLiquiditySettingsFromEnv({ PROVIDER_NPROFILE: customOldProfile }, undefined, opts).providerRelayUrl, "")
+
+    process.env.BOOTSTRAP_MIGRATION = `${customOldNpub}=${customProfile}`
+    assert.equal(LoadLiquiditySettingsFromEnv({ PROVIDER_NPROFILE: customOldProfile }, undefined, opts).liquidityProviderPub, customPubkey)
+    assert.equal(LoadLiquiditySettingsFromEnv({ PROVIDER_NPROFILE: releaseOldProfile }, undefined, opts).liquidityProviderPub, releasePubkey)
+
+    process.env.BOOTSTRAP_MIGRATION = `${customOldNpub}=${releaseOldProfile}`
+    assert.throws(() => LoadLiquiditySettingsFromEnv({}, undefined, opts), /must point to a different nprofile/)
+    process.env.BOOTSTRAP_MIGRATION = ""
+    assert.throws(() => LoadLiquiditySettingsFromEnv({}, undefined, {
+        ...opts, releaseBootstrapMigration: `${releaseOldNpub}=${customOldProfile}`,
+    }), /must point to a different nprofile/)
+
+    delete process.env.DEPRECATED_BOOTSTRAP_NPUB
+    process.env.BOOTSTRAP_MIGRATION = `${releaseOldNpub}=${customProfile}`
+    assert.equal(LoadLiquiditySettingsFromEnv({ PROVIDER_NPROFILE: releaseOldProfile }, undefined, opts).liquidityProviderPub, customPubkey)
+}
+
 export default async ({ storage, d }: StorageTestBase) => {
     const env = ["PROVIDER_NPROFILE", "DEPRECATED_BOOTSTRAP_NPUB", "BOOTSTRAP_MIGRATION"] as const
     const before = env.map(key => process.env[key])
@@ -27,6 +74,9 @@ export default async ({ storage, d }: StorageTestBase) => {
     const peers = storage.liquidityStorage
 
     try {
+        testReleaseMigrationWithPreservedEnv()
+        d("preserved env files keep the release migration and white-label migrations match only their own source")
+
         process.env.PROVIDER_NPROFILE = oldProfile
         process.env.DEPRECATED_BOOTSTRAP_NPUB = oldNpub
         process.env.BOOTSTRAP_MIGRATION = ""
