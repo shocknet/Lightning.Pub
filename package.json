@@ -74,7 +74,7 @@
     "typeorm": "^0.3.31",
     "typescript": "~6.0.3",
     "uri-template": "^2.0.0",
-    "ws": "^8.18.0",
+    "ws": "^8.23.1",
     "zip-a-folder": "^3.1.9"
   },
   "devDependencies": {
