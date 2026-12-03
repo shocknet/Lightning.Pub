@@ -287,7 +287,7 @@ export default class {
         } else {
             up.failure_reason = ''
         }
-        return this.dbs.Update<UserInvoicePayment>('UserInvoicePayment', invoicePaymentSerialId, up, txId)
+        return this.dbs.Update<UserInvoicePayment>('UserInvoicePayment', { serial_id: invoicePaymentSerialId, paid_at_unix: 0 }, up, txId)
     }
 
     async AddInternalPayment(userId: string, invoice: string, amount: number, serviceFees: number, linkedApplication: Application, debitNpub?: string, txId?: string): Promise<UserInvoicePayment> {

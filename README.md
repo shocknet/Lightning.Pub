@@ -315,6 +315,17 @@ DISABLE_LIQUIDITY_PROVIDER=true
 PROVIDER_NPROFILE=nprofile1...
 ```
 
+### Rotating the Pub Service Key
+
+Stop Pub and run the rotation command from the same working directory and environment as the service. It shows the current key and proposed new key/nprofile, then asks for confirmation before changing anything.
+
+```bash
+npm run build
+npm run rotate-service-key
+```
+
+The command saves a private SQLite backup, replaces the application key pair in place, and writes the public deployment values next to the backup. Run `npm run rotate-service-key -- --print` anytime (even while Pub is running) to reprint the recorded values, or `npm run rotate-service-key -- --help` for options and the cutover checklist.
+
 ### Backups
 
 Pub backs up user balances and channel state with one secret, the LND seed. Each table is encrypted on the node before it is uploaded, so the server that stores it cannot read it. Choose where the files go:

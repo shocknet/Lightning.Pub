@@ -32,6 +32,7 @@ import { BackupManager } from '../backup/backupManager.js'
 import { AssertDebitFrequency } from '../CLINK/debitTypes.js'
 import { InvoiceAlreadyFailedError, InvoiceAlreadyPaidError, InvoicePaymentInProgressError, UserBannedError } from './invoicePaymentErrors.js'
 import { assertIntegerSats } from '../helpers/sats.js'
+import { isMatchingBootstrapProvider } from './bootstrapRotation.js'
 
 const canonicalBolt11 = (invoice: string) => invoice.toLowerCase()
 
@@ -108,6 +109,12 @@ export default class {
     metrics: Metrics
     paymentSideEffects: PaymentSideEffects
     backupManager: BackupManager
+    private stopped = false
+    private providerReconcileScheduled = false
+    private recoveredPendingProviderPayments = new Map<number, UserInvoicePayment>()
+    private inFlightRecoverySerialIds = new Set<number>()
+    private providerRecoveryTimer: NodeJS.Timeout | null = null
+    providerRecoveryPollMs = 30 * 1000
     constructor(storage: Storage, metrics: Metrics, lnd: LND, swaps: Swaps, settings: SettingsManager, liquidityManager: LiquidityManager, sideEffects: PaymentSideEffects, utils: Utils, addressPaidCb: AddressPaidCb, newBlockCb: NewBlockCb, backupManager: BackupManager, outgoingInvoiceFailedCb: OutgoingInvoiceFailedCb) {
         this.storage = storage
         this.metrics = metrics
@@ -123,10 +130,16 @@ export default class {
         this.newBlockCb = newBlockCb
         this.outgoingInvoiceFailedCb = outgoingInvoiceFailedCb
         this.invoiceLock = new InvoiceLock()
+        this.lnd?.liquidProvider?.SetRecoveredPaymentTerminalCb?.((invoice) => {
+            this.onRecoveredProviderPaymentTerminal(invoice)
+        })
     }
 
 
     Stop() {
+        this.stopped = true
+        this.stopProviderRecoveryPoll()
+        this.recoveredPendingProviderPayments.clear()
         this.watchDog.Stop()
         this.swaps.Stop()
     }
@@ -134,71 +147,243 @@ export default class {
     checkPaymentStatus = async () => {
         const log = getLogger({ component: 'checkPaymentStatus' })
         const pendingPayments = await this.storage.paymentStorage.GetPendingPayments()
+        const deferredProviderPayments: UserInvoicePayment[] = []
         for (const p of pendingPayments) {
             log("checking status of payment: ", p.invoice)
             if (p.internal) {
                 log("found pending internal payment", p.serial_id)
             } else if (p.liquidityProvider) {
                 log("found pending liquidity provider payment", p.serial_id)
-                await this.checkPendingProviderPayment(log, p)
+                if (!this.matchesActiveProvider(log, p)) {
+                    continue
+                }
+                if (this.lnd.liquidProvider.IsReady()) {
+                    await this.reconcileStartupProviderPayment(log, p)
+                } else {
+                    deferredProviderPayments.push(p)
+                }
             } else {
                 log("found pending external payment", p.serial_id)
                 await this.checkPendingLndPayment(log, p)
             }
         }
+        if (deferredProviderPayments.length > 0) {
+            this.schedulePendingProviderPaymentCheck(log, deferredProviderPayments)
+        }
     }
 
-    checkPendingProviderPayment = async (log: PubLogger, p: UserInvoicePayment) => {
+    private matchesActiveProvider = (log: PubLogger, p: UserInvoicePayment): boolean => {
+        const activeProvider = this.lnd.liquidProvider.GetProviderPubkey?.()
+        if (isMatchingBootstrapProvider(p.liquidityProvider, activeProvider)) {
+            return true
+        }
+        log("skipping pending provider payment", p.serial_id, "recorded for provider", p.liquidityProvider || "(none)", "which does not match active provider", activeProvider || "(none)")
+        return false
+    }
+
+    private schedulePendingProviderPaymentCheck = (log: PubLogger, startupPayments: UserInvoicePayment[]) => {
+        if (this.providerReconcileScheduled || this.stopped) {
+            return
+        }
+        this.providerReconcileScheduled = true
+        log("deferring pending liquidity provider payment checks until provider is ready")
+        void this.reconcilePendingProviderPaymentsWhenReady(log, startupPayments)
+    }
+
+    private reconcilePendingProviderPaymentsWhenReady = async (log: PubLogger, startupPayments: UserInvoicePayment[]) => {
+        try {
+            const state = await this.lnd.liquidProvider.AwaitProviderReady()
+            if (this.stopped || state !== 'ready') {
+                return
+            }
+            for (const p of startupPayments) {
+                if (this.stopped) {
+                    return
+                }
+                await this.reconcileStartupProviderPayment(log, p)
+            }
+        } catch (err: any) {
+            log(ERROR, "failed to reconcile deferred liquidity provider payments", err?.message || err)
+        } finally {
+            this.providerReconcileScheduled = false
+        }
+    }
+
+    private onRecoveredProviderPaymentTerminal = (invoice: string) => {
+        if (this.stopped) {
+            return
+        }
+        const log = getLogger({ component: 'checkPaymentStatus' })
+        const target = canonicalBolt11(invoice)
+        for (const p of Array.from(this.recoveredPendingProviderPayments.values())) {
+            if (canonicalBolt11(p.invoice) === target) {
+                void this.reconcileStartupProviderPayment(log, p)
+            }
+        }
+    }
+
+    private reconcileStartupProviderPayment = async (log: PubLogger, p: UserInvoicePayment) => {
+        if (this.stopped || this.inFlightRecoverySerialIds.has(p.serial_id)) {
+            return
+        }
+        this.inFlightRecoverySerialIds.add(p.serial_id)
+        try {
+            const outcome = await this.checkPendingProviderPayment(log, p)
+            if (outcome === 'resolved') {
+                this.recoveredPendingProviderPayments.delete(p.serial_id)
+                if (this.recoveredPendingProviderPayments.size === 0) {
+                    this.stopProviderRecoveryPoll()
+                }
+            } else {
+                this.recoveredPendingProviderPayments.set(p.serial_id, p)
+                this.ensureProviderRecoveryPoll(log)
+            }
+        } catch (err: any) {
+            log(ERROR, "failed to reconcile pending provider payment, keeping queued for retry", p.serial_id, err?.message || err)
+            if (!this.stopped) {
+                this.recoveredPendingProviderPayments.set(p.serial_id, p)
+                this.ensureProviderRecoveryPoll(log)
+            }
+        } finally {
+            this.inFlightRecoverySerialIds.delete(p.serial_id)
+        }
+    }
+
+    private ensureProviderRecoveryPoll = (log: PubLogger) => {
+        if (this.providerRecoveryTimer || this.stopped) {
+            return
+        }
+        this.providerRecoveryTimer = setInterval(() => {
+            void this.pollRecoveredProviderPayments(log)
+        }, this.providerRecoveryPollMs)
+    }
+
+    private stopProviderRecoveryPoll = () => {
+        if (!this.providerRecoveryTimer) {
+            return
+        }
+        clearInterval(this.providerRecoveryTimer)
+        this.providerRecoveryTimer = null
+    }
+
+    private pollRecoveredProviderPayments = async (log: PubLogger) => {
+        try {
+            if (this.stopped || this.recoveredPendingProviderPayments.size === 0) {
+                this.stopProviderRecoveryPoll()
+                return
+            }
+            if (!this.lnd.liquidProvider.IsReady()) {
+                return
+            }
+            for (const p of Array.from(this.recoveredPendingProviderPayments.values())) {
+                if (this.stopped) {
+                    return
+                }
+                await this.reconcileStartupProviderPayment(log, p)
+            }
+        } catch (err: any) {
+            log(ERROR, "failed to poll recovered pending provider payments", err?.message || err)
+        }
+    }
+
+    private refundPendingExternalPayment = async (
+        payment: { serialId: number, userId: string, invoice: string, fullAmount: number },
+        failureReason: string,
+        txLabel: string,
+    ): Promise<boolean> => {
+        return this.storage.StartTransaction(async tx => {
+            const updated = await this.storage.paymentStorage.UpdateExternalPayment(
+                payment.serialId,
+                0,
+                0,
+                false,
+                { failureReason },
+                tx,
+            )
+            if (updated !== 1) {
+                return false
+            }
+            await this.storage.userStorage.IncrementUserBalance(
+                payment.userId,
+                payment.fullAmount,
+                "payment_refund:" + payment.invoice,
+                tx,
+            )
+            await this.outgoingInvoiceFailedCb(payment.invoice, tx)
+            return true
+        }, txLabel)
+    }
+
+    private settlePendingProviderPayment = async (p: UserInvoicePayment, state: Types.PaymentState): Promise<boolean> => {
+        const serviceFee = p.service_fees
+        const networkFee = state.service_fee
+        // Provider balance must debit what the provider actually charged (amount + its service fee),
+        // not the local service fee reserved from the user — same as live PayExternalInvoice finalize.
+        const providerTotal = state.amount + state.service_fee
+        const settled = await this.storage.StartTransaction(async tx => {
+            const updated = await this.storage.paymentStorage.UpdateExternalPayment(p.serial_id, networkFee, serviceFee, true, {}, tx)
+            if (updated !== 1) {
+                return false
+            }
+            const remainingFee = serviceFee - networkFee
+            if (remainingFee < 0) {
+                this.log("WARNING: provider fee was higher than expected,", remainingFee, "were lost")
+            }
+            if (p.linkedApplication && p.user.user_id !== p.linkedApplication.owner.user_id && remainingFee > 0) {
+                await this.storage.userStorage.IncrementUserBalance(p.linkedApplication.owner.user_id, remainingFee, "fees", tx)
+            }
+            await this.lnd.liquidProvider.SettleProviderPayment(p.invoice, providerTotal, tx)
+            return true
+        })
+        if (settled) {
+            this.lnd.liquidProvider.MarkProviderPaymentSettled?.(p.invoice)
+        }
+        return settled
+    }
+
+    checkPendingProviderPayment = async (log: PubLogger, p: UserInvoicePayment): Promise<'resolved' | 'pending' | 'retry'> => {
+        if (!this.matchesActiveProvider(log, p)) {
+            return 'resolved'
+        }
         let state: Types.PaymentState
         try {
             state = await this.lnd.liquidProvider.GetPaymentState(p.invoice)
         } catch (err: any) {
             log(ERROR, "failed to get payment state for provider payment, skipping", p.serial_id, err.message)
-            return
+            return 'retry'
         }
         if (state.paid_at_unix < 0) {
             const fullAmount = p.paid_amount + p.service_fees
             log("found a failed provider payment, refunding", fullAmount, "sats to user", p.user.user_id)
-            await this.storage.StartTransaction(async tx => {
-                await this.storage.userStorage.IncrementUserBalance(p.user.user_id, fullAmount, "payment_refund:" + p.invoice, tx)
-                await this.storage.paymentStorage.UpdateExternalPayment(p.serial_id, 0, 0, false, { failureReason: 'PROVIDER_FAILED' }, tx)
-                await this.outgoingInvoiceFailedCb(p.invoice, tx)
-            }, "refund failed provider payment")
-            this.backupManager.notifyBackupTable('user_balances')
-            this.utils.stateBundler.AddTxPointFailed('paidAnInvoice', fullAmount, { used: 'provider', from: 'user' })
-            return
+            const refunded = await this.refundPendingExternalPayment(
+                { serialId: p.serial_id, userId: p.user.user_id, invoice: p.invoice, fullAmount },
+                'PROVIDER_FAILED',
+                "refund failed provider payment",
+            )
+            this.lnd.liquidProvider.ClearRecoveredPendingPayment?.(p.invoice)
+            if (refunded) {
+                this.backupManager.notifyBackupTable('user_balances')
+                this.utils.stateBundler.AddTxPointFailed('paidAnInvoice', fullAmount, { used: 'provider', from: 'user' })
+            }
+            return 'resolved'
         } else if (state.paid_at_unix > 0) {
             log("provider payment succeeded", p.serial_id, "updating payment info")
-            const serviceFee = p.service_fees
-            const networkFee = state.service_fee
-            // Provider balance must debit what the provider actually charged (amount + its service fee),
-            // not the local service fee reserved from the user — same as live PayExternalInvoice finalize.
-            const providerTotal = state.amount + state.service_fee
-            await this.storage.StartTransaction(async tx => {
-                await this.storage.paymentStorage.UpdateExternalPayment(p.serial_id, networkFee, serviceFee, true, {}, tx)
-                const remainingFee = serviceFee - networkFee
-                if (remainingFee < 0) {
-                    this.log("WARNING: provider fee was higher than expected,", remainingFee, "were lost")
-                }
-                if (p.linkedApplication && p.user.user_id !== p.linkedApplication.owner.user_id && remainingFee > 0) {
-                    await this.storage.userStorage.IncrementUserBalance(p.linkedApplication.owner.user_id, remainingFee, "fees", tx)
-                }
-
-                await this.lnd.liquidProvider.SettleProviderPayment(p.invoice, providerTotal, tx)
-
-            })
-
-            this.backupManager.notifyBackupTable('user_balances')
-            const user = await this.storage.userStorage.GetUser(p.user.user_id)
-            this.storage.eventsLog.LogEvent({ type: 'invoice_payment', userId: p.user.user_id, appId: p.linkedApplication?.app_id || "", appUserId: "", balance: user.balance_sats, data: p.invoice, amount: p.paid_amount })
-            const txPoint: TxPointSettings = { used: 'provider', from: 'user', timeDiscount: true }
-            this.utils.stateBundler.AddTxPoint('paidAnInvoice', providerTotal, txPoint)
-            return
+            const settled = await this.settlePendingProviderPayment(p, state)
+            if (settled) {
+                const providerTotal = state.amount + state.service_fee
+                this.backupManager.notifyBackupTable('user_balances')
+                const user = await this.storage.userStorage.GetUser(p.user.user_id)
+                this.storage.eventsLog.LogEvent({ type: 'invoice_payment', userId: p.user.user_id, appId: p.linkedApplication?.app_id || "", appUserId: "", balance: user.balance_sats, data: p.invoice, amount: p.paid_amount })
+                const txPoint: TxPointSettings = { used: 'provider', from: 'user', timeDiscount: true }
+                this.utils.stateBundler.AddTxPoint('paidAnInvoice', providerTotal, txPoint)
+            }
+            return 'resolved'
         }
         log("provider payment still pending", p.serial_id, "no action will be performed")
         // only user payments have an entry in UserInvoicePayment, and can be recovered this way
         // TODO: add recovery for pending payments from system (lsp, drain, etc.)
         this.lnd.liquidProvider.AddRecoveredPendingPayment(p.invoice, p.paid_amount + p.service_fees, 'user')
+        return 'pending'
     }
 
     checkPendingLndPayment = async (log: PubLogger, p: UserInvoicePayment) => {
@@ -232,12 +417,14 @@ export default class {
             if (!payment) {
                 const fullAmount = p.paid_amount + p.service_fees
                 log("lnd payment not found for pending payment hash, refunding", decoded.paymentHash, fullAmount, "sats to user", p.user.user_id)
-                await this.storage.StartTransaction(async tx => {
-                    await this.storage.userStorage.IncrementUserBalance(p.user.user_id, fullAmount, "payment_refund:" + p.invoice, tx)
-                    await this.storage.paymentStorage.UpdateExternalPayment(p.serial_id, 0, 0, false, { failureReason: 'PAYMENT_NOT_FOUND' }, tx)
-                    await this.outgoingInvoiceFailedCb(p.invoice, tx)
-                }, "refund failed pending payment")
-                this.utils.stateBundler.AddTxPointFailed('paidAnInvoice', fullAmount, { used: 'lnd', from: 'user' })
+                const refunded = await this.refundPendingExternalPayment(
+                    { serialId: p.serial_id, userId: p.user.user_id, invoice: p.invoice, fullAmount },
+                    'PAYMENT_NOT_FOUND',
+                    "refund failed pending payment",
+                )
+                if (refunded) {
+                    this.utils.stateBundler.AddTxPointFailed('paidAnInvoice', fullAmount, { used: 'lnd', from: 'user' })
+                }
                 return
             }
         }
@@ -252,8 +439,11 @@ export default class {
                 log("pending payment succeeded", p.serial_id, "updating payment info")
                 const serviceFee = p.service_fees
                 const networkFee = Number(payment.feeSat)
-                await this.storage.StartTransaction(async tx => {
-                    await this.storage.paymentStorage.UpdateExternalPayment(p.serial_id, networkFee, p.service_fees, true, {}, tx)
+                const settled = await this.storage.StartTransaction(async tx => {
+                    const updated = await this.storage.paymentStorage.UpdateExternalPayment(p.serial_id, networkFee, p.service_fees, true, {}, tx)
+                    if (updated !== 1) {
+                        return false
+                    }
                     const remainingFee = serviceFee - networkFee
                     if (remainingFee < 0) { // should not be possible beacuse of the fee limit
                         this.log("WARNING: lnd fee was higher than expected,", remainingFee, "were lost")
@@ -261,26 +451,31 @@ export default class {
                     if (p.linkedApplication && p.user.user_id !== p.linkedApplication.owner.user_id && remainingFee > 0) {
                         await this.storage.userStorage.IncrementUserBalance(p.linkedApplication.owner.user_id, remainingFee, "fees", tx)
                     }
+                    return true
                 })
 
-                this.backupManager.notifyBackupTable('user_balances')
-                const user = await this.storage.userStorage.GetUser(p.user.user_id)
-                this.storage.eventsLog.LogEvent({ type: 'invoice_payment', userId: p.user.user_id, appId: p.linkedApplication?.app_id || "", appUserId: "", balance: user.balance_sats, data: p.invoice, amount: p.paid_amount })
+                if (settled) {
+                    this.backupManager.notifyBackupTable('user_balances')
+                    const user = await this.storage.userStorage.GetUser(p.user.user_id)
+                    this.storage.eventsLog.LogEvent({ type: 'invoice_payment', userId: p.user.user_id, appId: p.linkedApplication?.app_id || "", appUserId: "", balance: user.balance_sats, data: p.invoice, amount: p.paid_amount })
 
-                const txPoint: TxPointSettings = { used: 'lnd', from: 'user', timeDiscount: true }
-                this.utils.stateBundler.AddTxPoint('paidAnInvoice', p.paid_amount + p.service_fees, txPoint)
+                    const txPoint: TxPointSettings = { used: 'lnd', from: 'user', timeDiscount: true }
+                    this.utils.stateBundler.AddTxPoint('paidAnInvoice', p.paid_amount + p.service_fees, txPoint)
+                }
                 return
             case Payment_PaymentStatus.FAILED:
                 const fullAmount = p.paid_amount + p.service_fees
                 const failureReason = lndFailureReasonName(payment.failureReason)
                 log("found a failed pending payment, refunding", fullAmount, "sats to user", p.user.user_id)
-                await this.storage.StartTransaction(async tx => {
-                    await this.storage.userStorage.IncrementUserBalance(p.user.user_id, fullAmount, "payment_refund:" + p.invoice, tx)
-                    await this.storage.paymentStorage.UpdateExternalPayment(p.serial_id, 0, 0, false, { failureReason }, tx)
-                    await this.outgoingInvoiceFailedCb(p.invoice, tx)
-                }, "refund failed pending payment")
-                this.backupManager.notifyBackupTable('user_balances')
-                this.utils.stateBundler.AddTxPointFailed('paidAnInvoice', fullAmount, { used: 'lnd', from: 'user' })
+                const refunded = await this.refundPendingExternalPayment(
+                    { serialId: p.serial_id, userId: p.user.user_id, invoice: p.invoice, fullAmount },
+                    failureReason,
+                    "refund failed pending payment",
+                )
+                if (refunded) {
+                    this.backupManager.notifyBackupTable('user_balances')
+                    this.utils.stateBundler.AddTxPointFailed('paidAnInvoice', fullAmount, { used: 'lnd', from: 'user' })
+                }
                 return
             default:
                 break;
@@ -693,10 +888,17 @@ export default class {
             })
             if (use === 'provider') {
                 const providerTotal = payment.valueSat + payment.feeSat
-                await this.storage.StartTransaction(async tx => {
-                    await this.storage.paymentStorage.UpdateExternalPayment(pendingPayment.serial_id, payment.feeSat, serviceFee, true, { providerDestination: payment.providerPubkey }, tx)
-                    await this.lnd.liquidProvider.SettleProviderPayment(invoice, providerTotal, tx)
+                const settled = await this.storage.StartTransaction(async tx => {
+                    const updated = await this.storage.paymentStorage.UpdateExternalPayment(pendingPayment.serial_id, payment.feeSat, serviceFee, true, { providerDestination: payment.providerPubkey }, tx)
+                    if (updated === 1) {
+                        await this.lnd.liquidProvider.SettleProviderPayment(invoice, providerTotal, tx)
+                        return true
+                    }
+                    return false
                 }, "finalize provider payment")
+                if (settled) {
+                    this.lnd.liquidProvider.MarkProviderPaymentSettled?.(invoice)
+                }
             } else {
                 await this.storage.paymentStorage.UpdateExternalPayment(pendingPayment.serial_id, payment.feeSat, serviceFee, true, { providerDestination: payment.providerPubkey })
             }
@@ -711,11 +913,14 @@ export default class {
             const confirmedFailed = failed && (found || !gotIndex) 
             if (confirmedFailed) {
                 const failureReason = await this.resolveOutgoingFailureReason(err, invoice, use === 'provider')
-                await this.storage.StartTransaction(async tx => {
-                    await this.storage.userStorage.IncrementUserBalance(userId, totalAmountToDecrement, "payment_refund:" +invoice, tx)
-                    await this.storage.paymentStorage.UpdateExternalPayment(pendingPayment.serial_id, 0, 0, false, { failureReason }, tx)
-                    await this.outgoingInvoiceFailedCb(invoice, tx)
-                }, "refund failed pending payment")
+                await this.refundPendingExternalPayment(
+                    { serialId: pendingPayment.serial_id, userId, invoice, fullAmount: totalAmountToDecrement },
+                    failureReason,
+                    "refund failed pending payment",
+                )
+                if (use === 'provider') {
+                    this.lnd.liquidProvider.ClearRecoveredPendingPayment?.(invoice)
+                }
             } else {
                 this.log(ERROR, "payment attempt errored without confirmed failure, leaving pending", pendingPayment.serial_id, err)
             }

@@ -32,11 +32,11 @@ export default class SettingsManager {
         this.backupManager = backupManager
     }
 
-    loadEnvs(dbEnv: Record<string, string | undefined>, addToDb?: EnvCacher): FullSettings {
+    loadEnvs(dbEnv: Record<string, string | undefined>, addToDb?: EnvCacher, trackedPubProviders?: string[]): FullSettings {
         return {
             lndNodeSettings: LoadLndNodeSettingsFromEnv(dbEnv, addToDb),
             lndSettings: LoadLndSettingsFromEnv(dbEnv, addToDb),
-            liquiditySettings: LoadLiquiditySettingsFromEnv(dbEnv, addToDb),
+            liquiditySettings: LoadLiquiditySettingsFromEnv(dbEnv, addToDb, { trackedPubProviders }),
             lspSettings: LoadLSPSettingsFromEnv(dbEnv, addToDb),
             nostrRelaySettings: LoadNostrRelaySettingsFromEnv(dbEnv, addToDb),
             serviceFeeSettings: LoadServiceFeeSettingsFromEnv(dbEnv, addToDb),
@@ -56,11 +56,17 @@ export default class SettingsManager {
 
     async InitSettings(opts?: { publishInvalid?: boolean }): Promise<FullSettings> {
         const dbSettings = await this.storage.settingsStorage.getAllDbEnvs()
+        const trackedProviders = this.storage.liquidityStorage
+            ? await this.storage.liquidityStorage.GetTrackedProviders()
+            : []
+        const trackedPubProviders = trackedProviders
+            .filter(p => p.provider_type === 'lnPub')
+            .map(p => p.provider_pubkey)
         const toAdd: Record<string, string> = {}
         const addToDb = (key: string, value: string) => {
             toAdd[key] = value
         }
-        const next = this.loadEnvs(dbSettings, addToDb)
+        const next = this.loadEnvs(dbSettings, addToDb, trackedPubProviders)
         // Validate before publishing or persisting so a failed restore reload cannot
         // expose invalid settings or write dest env overrides into the restored DB.
         // Recovery boot is the exception: the process has to publish the loaded values

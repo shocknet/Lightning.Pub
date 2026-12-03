@@ -16,6 +16,7 @@ import { Swaps } from "../lnd/swaps/swaps.js"
 import { hasOngoingRecoveryCheckpoint, parseRestoreFlags, RestoreManager } from "../backup/restoreManager.js"
 import { BackupManager } from "../backup/backupManager.js"
 import { pickDefaultApp } from "./adminNodeSettings.js"
+import { applyBootstrapMigration, assertNoDeprecatedServiceKey } from "./bootstrapRotation.js"
 export type AppData = {
     privateKey: string;
     publicKey: string;
@@ -110,6 +111,7 @@ export const initMainHandler = async (log: PubLogger, settingsManager: SettingsM
     // A restore launched from the wizard can still be running here. Unlock() would create a
     // fresh wallet on a node that has none, which would destroy the restore, so wait it out.
     await awaitRecovery("Restore is still unfinished after the wizard; normal startup stays blocked and the wizard stays reachable to retry.")
+    await applyBootstrapMigration(storageManager, settingsManager.getSettings().liquiditySettings.liquidityProviderPub)
     if (!walletExisted) {
         await unlocker.Unlock()
     }
@@ -152,6 +154,7 @@ export const initMainHandler = async (log: PubLogger, settingsManager: SettingsM
     }
     const defaultAppName = settingsManager.getSettings().serviceSettings.defaultAppName
     const appsData = await mainHandler.storage.applicationStorage.GetApplications()
+    assertNoDeprecatedServiceKey(appsData)
     if (!pickDefaultApp(appsData, defaultAppName)) {
         log("no default wallet app found, creating one...")
         const newWalletApp = await mainHandler.storage.applicationStorage.AddApplication(defaultAppName, true)
