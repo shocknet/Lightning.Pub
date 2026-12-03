@@ -69,7 +69,7 @@
     "qrcode-terminal": "^0.12.0",
     "reflect-metadata": "^0.2.2",
     "ssh2": "^1.17.0",
-    "tiny-secp256k1": "^2.2.4",
+    "tiny-secp256k1": "^2.2.5",
     "ts-node": "10.7.0",
     "typeorm": "^0.3.31",
     "typescript": "~6.0.3",
