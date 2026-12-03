@@ -54,6 +54,7 @@ const setupHarness = async (T: StorageTestBase): Promise<Harness> => {
             backupTables.push(...ids)
         },
     } as unknown as BackupManager
+    settings.setBackupManager(backupManager)
     return { T, settings, lp, utils, backupTables, backupManager, appName }
 }
 
