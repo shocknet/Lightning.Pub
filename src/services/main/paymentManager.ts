@@ -350,19 +350,12 @@ export default class {
     }
 
     private lookupProviderPaymentState = async (invoice: string): Promise<Types.PaymentState | null> => {
-        const canonical = canonicalBolt11(invoice)
         try {
-            return await this.lnd.liquidProvider.GetPaymentState(invoice)
-        } catch (err) {
-            if (!isProviderPaymentNotFoundError(err)) {
-                throw err
+            const state = await this.lnd.liquidProvider.GetPaymentState(invoice)
+            if (!Number.isSafeInteger(state.paid_at_unix)) {
+                throw new Error("invalid provider payment status")
             }
-            if (canonical === invoice) {
-                return null
-            }
-        }
-        try {
-            return await this.lnd.liquidProvider.GetPaymentState(canonical)
+            return state
         } catch (err) {
             if (isProviderPaymentNotFoundError(err)) {
                 return null
@@ -389,7 +382,7 @@ export default class {
         if (!this.matchesActiveProvider(log, p)) {
             return 'resolved'
         }
-        let state: Types.PaymentState | null
+        let state: Awaited<ReturnType<typeof this.lookupProviderPaymentState>>
         try {
             state = await this.lookupProviderPaymentState(p.invoice)
         } catch (err: any) {
@@ -928,11 +921,13 @@ export default class {
         const op = this.newInvoicePaymentOperation({ invoice, opId, amount: payAmount, networkFee: 0, serviceFee: serviceFee, confirmed: false, paidAtUnix: 0 })
         optionals.ack?.(op)
         let gotIndex = false
+        let paymentSucceeded = false
         try {
             const payment = await this.lnd.PayInvoice(invoice, amountForLnd, { routingFeeLimit, serviceFee, timeoutSeconds: optionals.timeoutSeconds }, payAmount, { useProvider: use === 'provider', from: 'user', forceLocalLnd: isSwapPay }, index => {
                 this.storage.paymentStorage.SetExternalPaymentIndex(pendingPayment.serial_id, index)
                 gotIndex = true
             })
+            paymentSucceeded = true
             if (use === 'provider') {
                 const providerTotal = payment.valueSat + payment.feeSat
                 const settled = await this.storage.StartTransaction(async tx => {
@@ -956,8 +951,11 @@ export default class {
             return { preimage: payment.paymentPreimage, amtPaid: payment.valueSat, networkFee: payment.feeSat, serialId: pendingPayment.serial_id }
 
         } catch (err: any) {
-            const {failed,found} = await this.isOutgoingPaymentConfirmedFailed(invoice, use === 'provider')
-            const confirmedFailed = failed && (found || !gotIndex) 
+            let confirmedFailed = false
+            if (!paymentSucceeded) {
+                const { failed, found } = await this.isOutgoingPaymentConfirmedFailed(invoice, use === 'provider')
+                confirmedFailed = failed && (found || !gotIndex)
+            }
             if (confirmedFailed) {
                 const failureReason = await this.resolveOutgoingFailureReason(err, invoice, use === 'provider')
                 await this.refundPendingExternalPayment(
@@ -1551,15 +1549,8 @@ export default class {
         if (user.locked) {
             throw new Error("user is banned, cannot retrieve payment state")
         }
-        let invoice = await this.storage.paymentStorage.GetPaymentOwner(req.invoice)
-        if (!invoice || invoice.user.user_id !== userId) {
-            const canonical = canonicalBolt11(req.invoice)
-            const alternate = req.invoice === canonical ? canonical.toUpperCase() : canonical
-            if (alternate !== req.invoice) {
-                invoice = await this.storage.paymentStorage.GetPaymentOwner(alternate)
-            }
-        }
-        if (!invoice || invoice.user.user_id !== userId) {
+        const invoice = await this.storage.paymentStorage.FindUserPaymentState(userId, req.invoice)
+        if (!invoice) {
             throw new Error("invoice not found")
         }
         return {

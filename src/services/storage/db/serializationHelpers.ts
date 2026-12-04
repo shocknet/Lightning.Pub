@@ -7,6 +7,17 @@ type SerializedFindOperator = {
     value: any
 }
 
+let nextNoCaseParameter = 0
+
+export class NoCaseEqual extends FindOperator<string> {
+    constructor(value: string) {
+        const parameter = `nocase_${nextNoCaseParameter++}`
+        super('raw', value, true, false, column => `${column} COLLATE NOCASE = :${parameter}`, {
+            [parameter]: value,
+        })
+    }
+}
+
 export function serializeFindOperator(operator: FindOperator<any>): SerializedFindOperator {
     let value: any;
     if (Array.isArray(operator['value']) && operator['type'] !== 'between') {
@@ -21,7 +32,7 @@ export function serializeFindOperator(operator: FindOperator<any>): SerializedFi
     }
     return {
         _type: 'FindOperator',
-        type: operator['type'],
+        type: operator instanceof NoCaseEqual ? 'noCaseEqual' : operator['type'],
         value,
     };
 }
@@ -38,6 +49,8 @@ export function deserializeFindOperator(serialized: SerializedFindOperator): Fin
             return MoreThanOrEqual(serialized.value);
         case 'equal':
             return Equal(serialized.value);
+        case 'noCaseEqual':
+            return new NoCaseEqual(serialized.value);
         case 'like':
             return Like(serialized.value);
         case 'ilike':

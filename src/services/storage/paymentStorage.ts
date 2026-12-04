@@ -14,6 +14,7 @@ import { Application } from './entity/Application.js';
 import TransactionsQueue from "./db/transactionsQueue.js";
 import { LoggedEvent } from './eventsLog.js';
 import { StorageInterface } from './db/storageInterface.js';
+import { NoCaseEqual } from './db/serializationHelpers.js';
 import { TransactionSwap } from './entity/TransactionSwap.js';
 import { InvoiceSwap } from './entity/InvoiceSwap.js';
 import { InvoiceSwapFundingLock } from './entity/InvoiceSwapFundingLock.js';
@@ -236,8 +237,18 @@ export default class {
     }
     async FindInvoicePaymentConflict(invoice: string): Promise<UserInvoicePayment | null> {
         return this.dbs.FindOne<UserInvoicePayment>('UserInvoicePayment', {
-            where: { invoice: In([invoice.toLowerCase(), invoice.toUpperCase()]) },
-            order: { paid_at_unix: 'DESC' },
+            where: { invoice: new NoCaseEqual(invoice) },
+            order: { paid_at_unix: 'DESC', serial_id: 'ASC' },
+        })
+    }
+    async FindUserPaymentState(userId: string, invoice: string): Promise<UserInvoicePayment | null> {
+        return this.dbs.FindOne<UserInvoicePayment>('UserInvoicePayment', {
+            where: {
+                user: { user_id: userId },
+                invoice: new NoCaseEqual(invoice),
+            },
+            // A legacy failed row must not hide a paid or pending payment for this invoice.
+            order: { paid_at_unix: 'DESC', serial_id: 'ASC' },
         })
     }
     async GetPaymentOwners(paymentRequests: string[], txId?: string): Promise<UserInvoicePayment[]> {
