@@ -67,6 +67,7 @@ import {
     BACKUP_RESTORE_ORDER,
     backupTableVersionedFilename,
     expandBackupTableDependencies,
+    isOptionalBackupTableId,
     manifestShardNames,
     newBackupGeneration,
     parseBackupManifest,
@@ -144,7 +145,7 @@ export class BackupManager {
      * enough if a narrow list is already waiting on the publish lock.
      * `clearAllDebounce` must not clear this.
      */
-    private fullRefreshRequired = false
+    private fullRefreshRequired = true
     shuttingDown = false
     /** Overridable in tests so retries do not wait the production 30s. */
     retryBaseMs = RETRY_BASE_MS
@@ -157,7 +158,11 @@ export class BackupManager {
      * Otherwise the LND multi-channel backup.
      */
     private scb: Uint8Array | null | undefined = undefined
-    constructor(storage: Storage, settings: SettingsManager) {
+    constructor(storage: Storage, settings: SettingsManager, private readonly snapshots?: {
+        loadSeed?: () => Promise<string[]>
+        countAddresses: () => Promise<number>
+        syncChannels: () => Promise<void>
+    }) {
         this.storage = storage
         this.settings = settings
     }
@@ -176,7 +181,10 @@ export class BackupManager {
     }
 
     private isBackupConfigured(): boolean {
-        if (!this.keys) return false
+        return this.hasDestination() && (!!this.keys || !!this.snapshots?.loadSeed)
+    }
+
+    private hasDestination(): boolean {
         const bs = this.settings.getSettings().backupSettings
         const hasDest =
             bs.cloudEnabled ||
@@ -270,8 +278,8 @@ export class BackupManager {
      * backups are not configured.
      */
     async flushTablesNow(...ids: BackupTableId[]): Promise<void> {
-        if (!this.isBackupConfigured() || ids.length === 0) return
-        await this.publishBatch(ids)
+        if (!this.hasDestination() || ids.length === 0) return
+        if (!await this.publishBatch(ids)) throw new Error("Backup did not commit")
     }
 
     private clearAllDebounce() {
@@ -373,7 +381,6 @@ export class BackupManager {
         }
     }
 
-    /** Returns false when every requested table was skipped (indexes not snapshotted yet). */
     private async uploadTable(id: BackupTableId): Promise<boolean> {
         return this.publishBatch([id])
     }
@@ -392,6 +399,21 @@ export class BackupManager {
         this.log("uploading backup batch: " + toExport.join(','))
         let shards: Map<BackupTableId, Buffer>
         try {
+            // A transient seed read failure at startup must not disable all
+            // uploads for the lifetime of the process. Retry on the publish queue.
+            if (!this.keys && this.snapshots?.loadSeed && !this.shuttingDown) {
+                await this.InitKeys(await this.snapshots.loadSeed())
+            }
+            if (!this.keys) throw new Error("Wallet backup keys unavailable")
+            // Retry failed boot RPCs before opening the export transaction. Avoid
+            // overwriting a newer address notification while listAddresses runs.
+            if (toExport.includes('indexes') && this.snapshots && !this.shuttingDown) {
+                if (this.addressesCount === null) {
+                    const count = await this.snapshots.countAddresses()
+                    if (this.addressesCount === null) this.addressesCount = count
+                }
+                if (this.scb === undefined) await this.snapshots.syncChannels()
+            }
             shards = await this.exportTables(toExport)
         } catch (err) {
             this.requeueForRetry(forceFull ? BACKUP_RESTORE_ORDER : toExport)
@@ -433,23 +455,20 @@ export class BackupManager {
         await this.storage.StartTransaction(async tx => {
             for (const id of ids) {
                 const encrypted = await this.exportTable(id, tx)
-                if (encrypted) {
-                    out.set(id, encrypted)
-                }
+                out.set(id, encrypted)
             }
         }, 'backup-export')
         return out
     }
 
-    private async exportTable(id: BackupTableId, txId?: string): Promise<Buffer | null> {
+    private async exportTable(id: BackupTableId, txId?: string): Promise<Buffer> {
         const encKey = this.keys.encKey
         const encrypt = (rows: Uint8Array[]) => encryptTableRows(rows, encKey)
         switch (id) {
             case 'indexes': {
                 const row = this.indexesRow()
                 if (!row) {
-                    this.log("address count or channel backup not snapshotted yet, leaving indexes shard unchanged")
-                    return null
+                    throw new Error("Backup incomplete: waiting for LND address count and channel backup")
                 }
                 return encrypt([encodeIndexesRow(row)])
             }
@@ -684,6 +703,13 @@ export class BackupManager {
         // Always re-read. A cached manifest can lag a commit whose acknowledgement was lost,
         // and the next batch would then mix that stale copy with newer shards.
         const previous = await this.readDestManifest(dest, session)
+        // A destination may have been emptied or replaced since the last full upload.
+        const missing = BACKUP_RESTORE_ORDER.filter(id =>
+            !isOptionalBackupTableId(id) && !shards.has(id) && !previous?.tables[id])
+        if (missing.length) {
+            this.fullRefreshRequired = true
+            throw new Error("Backup needs a full refresh, missing " + missing.join(', '))
+        }
         await this.gcUnreferenced(dest, this.shardNameSet(previous), session)
         const tables: Partial<Record<BackupTableId, string>> = { ...(previous?.tables ?? {}) }
         const uploaded: string[] = []

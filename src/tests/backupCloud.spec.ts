@@ -778,6 +778,8 @@ const testPublishUsesOneSshSession = async (T: StorageTestBase) => {
     const backup = new BackupManager(T.storage, settings)
     try {
         await backup.InitKeys(TEST_PHRASE.split(' '))
+        await backup.AddressUpdate(0)
+        backup.ChannelBackupUpdate(null)
         let err: unknown
         try {
             await (backup as any).uploadTable('admin_settings')
@@ -793,7 +795,7 @@ const testPublishUsesOneSshSession = async (T: StorageTestBase) => {
         ;(backup as any).clearRetry()
         await stop()
     }
-    T.d('one table publish logs in once, including cleanup after the manifest rename fails')
+    T.d('a full publish logs in once, including cleanup after the manifest rename fails')
 }
 
 const waitFor = async (pred: () => boolean, ms: number): Promise<boolean> => {
