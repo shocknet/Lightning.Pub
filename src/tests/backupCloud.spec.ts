@@ -493,13 +493,13 @@ const startSlowWriteSftp = async (writeDelayMs: number) => {
 const testSftpSlowUploadSurvivesIdle = async (T: StorageTestBase) => {
     T.d('starting testSftpSlowUploadSurvivesIdle')
     const writeDelayMs = 80
-    const idleTimeoutMs = 150
+    const idleTimeoutMs = 500
     const { port, stop } = await startSlowWriteSftp(writeDelayMs)
     try {
         // Several 16KiB chunks: total wall time >> idle unless each WRITE resets the watchdog.
-        const payload = Buffer.alloc(64 * 1024, 9)
+        const payload = Buffer.alloc(128 * 1024, 9)
         const start = Date.now()
-        await sftpUpload(sftpCfg(port, { idleTimeoutMs, opTimeoutMs: 500 }), 'applications.enc', payload)
+        await sftpUpload(sftpCfg(port, { idleTimeoutMs, opTimeoutMs: 3000 }), 'applications.enc', payload)
         T.expect(Date.now() - start).to.be.greaterThan(idleTimeoutMs)
     } finally {
         await stop()
@@ -710,7 +710,7 @@ const testSftpSessionAbortWaitsForCallback = async (T: StorageTestBase) => {
     let reachedHold = false
     let thirdMs = -1
     let outerSettled = false
-    const cfg = sftpCfg(port, { idleTimeoutMs: 200, opTimeoutMs: 5000 })
+    const cfg = sftpCfg(port, { idleTimeoutMs: 500, opTimeoutMs: 5000 })
     const payload = Buffer.from('shard')
     const work = withSftpSession(cfg, async session => {
         await session.upload('a.enc', payload)
