@@ -28,9 +28,9 @@ function clearRestoredSetup() {
 
 function isMissingBackupError(msg) {
     const s = (msg || '').toLowerCase();
-    return s.includes('no backup found')
+    return s.includes('manifest.json') && (s.includes('no backup found')
         || s.includes('no backup file')
-        || s.includes('not found or path is not a readable directory');
+        || s.includes('not found or path is not a readable directory'));
 }
 
 window.wizard = function () {
@@ -53,6 +53,7 @@ window.wizard = function () {
 
         // Liquidity / Backup
         liquidityChoice: 'manual',
+        seedConfirmed: false,
         backupChoice: 'remote',
         backupHost: '',
         backupPort: 22,
@@ -93,13 +94,22 @@ window.wizard = function () {
             await this.loadState();
             document.body.classList.add('wizard-ready');
 
+            window.addEventListener('pagehide', () => {
+                this.clearRestoreSecrets();
+                this.backupPass = '';
+            });
+
             window.addEventListener('popstate', (event) => {
                 if (event.state && event.state.step) {
                     this.step = event.state.step;
                 }
             });
 
+            if (this.step === 'connect') this.loadConnectInfo();
             this.$watch('step', (s) => {
+                if (!s.startsWith('restore-')) {
+                    this.clearRestoreSecrets();
+                }
                 if (s === 'connect') this.loadConnectInfo();
                 if (s !== 'connect') this.stopConnectPoll();
             });
@@ -116,7 +126,11 @@ window.wizard = function () {
         async fetchServiceState() {
             const res = await fetch('/wizard/service_state');
             if (!res.ok) throw new Error('Failed to load state');
-            return await res.json();
+            const state = await res.json();
+            if (state.status === 'ERROR' || (!state.has_ongoing_recovery && state.source_name === 'Error' && state.provider_name === 'Error loading state')) {
+                throw new Error('Could not check wallet and backup settings. Retry setup.');
+            }
+            return state;
         },
 
         async refreshServiceState() {
@@ -124,6 +138,11 @@ window.wizard = function () {
             this.serviceState = data;
 
             this.applyServiceFields(data);
+            if (data.app_id) {
+                try {
+                    this.seedConfirmed = localStorage.getItem('pub-seed-confirmed:' + data.app_id) === '1';
+                } catch { /* Keep the in-memory acknowledgement in private mode. */ }
+            }
             this.automateLiquidity = data.automate_liquidity;
             this.liquidityChoice = this.automateLiquidity === true ? 'automate' : 'manual';
             // A finished restore leaves the DB dirty and first_run false, so the flag
@@ -156,7 +175,7 @@ window.wizard = function () {
                 }
             } catch (e) {
                 console.error('Error loading state', e);
-                this.error = 'Failed to connect to backend.';
+                this.error = e.message || 'Failed to connect to backend.';
             } finally {
                 this.loading = false;
                 // Always apply hash so deep links and back button work (even when backend is down)
@@ -377,14 +396,14 @@ window.wizard = function () {
             if (rb.enabled) {
                 this.backupChoice = rb.host ? 'custom' : 'remote';
             } else {
-                this.backupChoice = configured ? 'manual' : 'remote';
+                this.backupChoice = configured || !this.serviceState?.has_seed ? 'manual' : 'remote';
             }
         },
 
         remoteBackupPayload() {
             const custom = this.backupChoice === 'custom';
             return {
-                enabled: !!this.serviceState?.has_seed && this.backupChoice !== 'manual',
+                enabled: this.backupChoice !== 'manual',
                 host: custom ? this.backupHost.trim() : '',
                 port: custom ? (Number(this.backupPort) || 22) : 22,
                 user: custom ? this.backupUser.trim() : '',
@@ -425,15 +444,37 @@ window.wizard = function () {
             return nprofile ? INVITE_LINK_BASE + nprofile : '';
         },
 
+        confirmSeedSaved() {
+            this.seedConfirmed = true;
+            const id = this.serviceState?.app_id;
+            if (id) {
+                try { localStorage.setItem('pub-seed-confirmed:' + id, '1'); } catch { /* private mode */ }
+            }
+        },
+
+        async finishPairing() {
+            this.stopConnectPoll();
+            this.qrRevealed = false;
+            this.connectStringRaw = '';
+            document.getElementById('qrcode').replaceChildren();
+            try {
+                await this.refreshServiceState();
+                this.error = null;
+            } catch (e) {
+                this.error = e.message;
+            }
+            this.goTo('status');
+        },
+
         async loadConnectInfo() {
             this.qrRevealed = false;
             this.connectStringRaw = '';
             const res = await fetch('/wizard/admin_connect_info');
             if (res.status !== 200) return;
             const j = await res.json();
+            if (this.step !== 'connect') return;
             if (j.connect_info?.enrolled_npub) {
-                this.goTo('status');
-                return;
+                return this.finishPairing();
             }
             const str = (j.nprofile || '') + ':' + (j.connect_info?.admin_token || '');
             if (!str || str === ':') return;
@@ -456,8 +497,7 @@ window.wizard = function () {
                 if (res.status === 200) {
                     const j = await res.json();
                     if (j.connect_info?.enrolled_npub) {
-                        this.stopConnectPoll();
-                        this.goTo('status');
+                        if (this.step === 'connect') await this.finishPairing();
                     }
                 }
             }, 2000);
@@ -516,22 +556,26 @@ window.wizard = function () {
             if (!res.ok || data.status === 'ERROR') {
                 throw new Error(data.reason || 'Failed to save config');
             }
+            return payload.remote_backup;
         },
 
         async finishBackup() {
             try {
+                if (!this.serviceState) throw new Error('Reload the wizard to check your backup settings.')
                 if (this.backupChoice === 'custom' && !this.backupHost.trim()) {
                     throw new Error('Enter your SFTP server host, or pick another option.');
                 }
-                await this.submitWizardConfig();
-                await this.refreshServiceState();
+                const requested = await this.submitWizardConfig();
+                this.backupPass = '';
+                const { remote_backup: saved } = await this.refreshServiceState();
+                if (!saved || requested.enabled !== saved.enabled ||
+                    (requested.enabled && ['host', 'port', 'user', 'host_fingerprint'].some(k => requested[k] !== saved[k]))) {
+                    throw new Error('The requested backup settings did not take effect. Check the server configuration and retry.');
+                }
                 this.error = null;
-                document.getElementById('errorTextBackup').textContent = '';
                 this.goTo('connect');
             } catch (e) {
                 this.error = e.message;
-                const el = document.getElementById('errorTextBackup');
-                if (el) el.textContent = e.message;
             }
         },
 
@@ -550,6 +594,12 @@ window.wizard = function () {
             // and verify checksum. For now, word count is the UX gate.
             this.restorePhraseError = '';
             this.goTo('restore-source');
+        },
+
+        clearRestoreSecrets() {
+            this.restorePhrase = '';
+            this.restoreSftpPass = '';
+            this.restoreSftpUser = '';
         },
 
         async executeRestore() {
@@ -611,6 +661,10 @@ window.wizard = function () {
 
                 const result = await res.json();
                 if (result.success) {
+                    // Alpine keeps hidden steps mounted. Clear before any further
+                    // awaits, including a service-state refresh that might fail.
+                    this.clearRestoreSecrets();
+                    this.history = ['welcome'];
                     markRestoredSetup();
                     try {
                         await this.refreshServiceState();
