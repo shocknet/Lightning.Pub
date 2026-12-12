@@ -25,6 +25,8 @@ In the setup wizard, choose a backup option and finish setup:
 
 Pub must have the node's recovery phrase to create backups. This is normally the case when Pub created or restored the wallet. Connecting Pub to an existing LND wallet does not give it that wallet's phrase.
 
+After pairing an admin wallet, open the node's recovery phrase in that wallet. Write down all 24 words in order. Check your copy against the wallet, then select **I saved all 24 words** on the wizard's Node Status page. The confirmation stores only an acknowledgement for this app in your browser. It never asks you to enter the words. A different browser may show the reminder again.
+
 When you restore a node, the wizard keeps its saved backup choice. Finishing setup does not automatically switch a restored node from manual to managed backups.
 
 ### Managed Backup
@@ -80,6 +82,9 @@ Environment settings take precedence over the wizard and dashboard. Setting any 
 ## When Backups Run
 
 - Pub attempts a complete backup on startup and when remote backups are enabled.
+- The first backup waits for both the wallet address count and the Lightning channel backup. Pub retries failed lookups. Zero addresses and no channels are valid results.
+- After a channel backup subscription reconnects, Pub requests a fresh copy from LND to catch changes it may have missed.
+- If you configured a destination and Pub cannot save the required recovery data to any destination, the swap step that needs it stops. Check the logs and restore backup access before retrying.
 - During normal use, changes are grouped together and saved about 30 seconds after the latest change. Continuous activity can delay the start of an update for up to five minutes; uploading takes additional time.
 - Pub also attempts a final backup during a normal shutdown.
 - Temporary failures are retried. A power loss or forced shutdown can still lose changes that have not reached the backup destination.
