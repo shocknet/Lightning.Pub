@@ -766,8 +766,7 @@ const testPublishUsesOneSshSession = async (T: StorageTestBase) => {
     await settings.InitSettings()
     settings.OverrideTestSettings(s => {
         s.backupSettings.localPath = ''
-        s.backupSettings.cloudEnabled = false
-        s.backupSettings.sftpEnabled = true
+        s.backupSettings.remote = 'sftp'
         s.backupSettings.sftpHost = '127.0.0.1'
         s.backupSettings.sftpPort = port
         s.backupSettings.sftpUser = 'pub'

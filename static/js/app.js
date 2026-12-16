@@ -1,30 +1,5 @@
 const COMMUNITY_RELAY_URL = 'wss://relay.lightning.pub';
 const INVITE_LINK_BASE = 'https://my.shockwallet.app/#/sources?addSource=';
-// Set when restore succeeds. A restored node has saved settings before an admin
-// is enrolled, so a disabled backup must stay manual across reload. localStorage
-// keeps the flag if the operator reopens the wizard in a new browser session.
-const RESTORED_SETUP_KEY = 'pub-wizard-restored';
-
-function markRestoredSetup() {
-    try { localStorage.setItem(RESTORED_SETUP_KEY, '1'); } catch (e) { /* private mode */ }
-}
-
-function restoredSetupPending() {
-    try {
-        if (localStorage.getItem(RESTORED_SETUP_KEY) === '1') return true;
-        if (sessionStorage.getItem(RESTORED_SETUP_KEY) === '1') {
-            localStorage.setItem(RESTORED_SETUP_KEY, '1');
-            sessionStorage.removeItem(RESTORED_SETUP_KEY);
-            return true;
-        }
-        return false;
-    } catch (e) { return false; }
-}
-
-function clearRestoredSetup() {
-    try { localStorage.removeItem(RESTORED_SETUP_KEY); } catch (e) { /* private mode */ }
-    try { sessionStorage.removeItem(RESTORED_SETUP_KEY); } catch (e) { /* private mode */ }
-}
 
 function isMissingBackupError(msg) {
     const s = (msg || '').toLowerCase();
@@ -145,16 +120,7 @@ window.wizard = function () {
             }
             this.automateLiquidity = data.automate_liquidity;
             this.liquidityChoice = this.automateLiquidity === true ? 'automate' : 'manual';
-            // A finished restore leaves the DB dirty and first_run false, so the flag
-            // stays until an admin enrolls. first_run means this browser flag is stale:
-            // non-blocking startup already created the placeholder app.
-            if (data.admin_npub || data.is_db_clean || data.first_run) clearRestoredSetup();
-            // admin_npub is still empty after restore. A dirty DB or the restore
-            // flag keeps a disabled backup from being shown as the first-run remote default.
-            // first_run stays true in WIZARD_NON_BLOCKING until config is submitted, even
-            // though startup already created the default wallet app (is_db_clean false).
-            const configured = !!data.admin_npub || restoredSetupPending() || (data.is_db_clean === false && data.first_run !== true);
-            this.loadRemoteBackup(data.remote_backup, configured);
+            this.loadRemoteBackup(data.remote_backup);
             if (data.has_ongoing_recovery) {
                 this.restoreIntent = 'restore';
             }
@@ -386,8 +352,8 @@ window.wizard = function () {
             }
         },
 
-        // A first run defaults to the Lightning.Pub server; a configured node shows what it saved.
-        loadRemoteBackup(rb, configured) {
+        // The server resolves the default, saved choice and environment override.
+        loadRemoteBackup(rb) {
             if (!rb) return;
             this.backupHost = rb.host || '';
             this.backupPort = rb.port || 22;
@@ -396,7 +362,7 @@ window.wizard = function () {
             if (rb.enabled) {
                 this.backupChoice = rb.host ? 'custom' : 'remote';
             } else {
-                this.backupChoice = configured || !this.serviceState?.has_seed ? 'manual' : 'remote';
+                this.backupChoice = 'manual';
             }
         },
 
@@ -665,7 +631,6 @@ window.wizard = function () {
                     // awaits, including a service-state refresh that might fail.
                     this.clearRestoreSecrets();
                     this.history = ['welcome'];
-                    markRestoredSetup();
                     try {
                         await this.refreshServiceState();
                     } catch (e) {

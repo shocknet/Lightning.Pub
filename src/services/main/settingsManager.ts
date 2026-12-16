@@ -32,7 +32,8 @@ export default class SettingsManager {
         this.backupManager = backupManager
     }
 
-    loadEnvs(dbEnv: Record<string, string | undefined>, addToDb?: EnvCacher, trackedPubProviders?: string[]): FullSettings {
+    loadEnvs(dbEnv: Record<string, string | undefined>, addToDb?: EnvCacher, trackedPubProviders?: string[],
+        backupSettings = LoadBackupSettingsFromEnv(dbEnv, addToDb)): FullSettings {
         return {
             lndNodeSettings: LoadLndNodeSettingsFromEnv(dbEnv, addToDb),
             lndSettings: LoadLndSettingsFromEnv(dbEnv, addToDb),
@@ -43,7 +44,7 @@ export default class SettingsManager {
             serviceSettings: LoadServiceSettingsFromEnv(dbEnv, addToDb),
             watchDogSettings: LoadWatchdogSettingsFromEnv(dbEnv, addToDb),
             swapsSettings: LoadSwapsSettingsFromEnv(dbEnv, addToDb),
-            backupSettings: LoadBackupSettingsFromEnv(dbEnv, addToDb),
+            backupSettings,
         }
     }
 
@@ -66,12 +67,13 @@ export default class SettingsManager {
         const addToDb = (key: string, value: string) => {
             toAdd[key] = value
         }
-        const next = this.loadEnvs(dbSettings, addToDb, trackedPubProviders)
+        let next: FullSettings | undefined
         // Validate before publishing or persisting so a failed restore reload cannot
         // expose invalid settings or write dest env overrides into the restored DB.
         // Recovery boot is the exception: the process has to publish the loaded values
         // so the wizard can start, and it still must not write them back.
         try {
+            next = this.loadEnvs(dbSettings, addToDb, trackedPubProviders)
             this.validateFeeSettings(next)
             this.validateOnchainConfTiers(next)
         } catch (err) {
@@ -80,16 +82,21 @@ export default class SettingsManager {
             }
             const message = err instanceof Error ? err.message : String(err)
             this.log("settings failed validation during recovery; publishing them without writing to the database:", message)
-            this.settings = next
+            // A malformed restored backup mode must not prevent retrying channel recovery.
+            // The normal reload after recovery still validates it before starting the publisher.
+            this.settings = next ?? this.loadEnvs(dbSettings, undefined, trackedPubProviders, {
+                remote: "disabled", sftpHost: "", sftpPort: 22, sftpUser: "", sftpPass: "",
+                sftpHostFingerprint: "", localPath: "",
+            })
             return this.settings
         }
         this.log("adding", Object.keys(toAdd).length, "settings to db")
-        let changed = false
-        for (const key in toAdd) {
-            await this.storage.settingsStorage.setDbEnvIFNeeded(key, toAdd[key])
-            changed = true
-        }
-        if (changed) {
+        if (Object.keys(toAdd).length) {
+            await this.storage.StartTransaction(async tx => {
+                for (const key in toAdd) {
+                    await this.storage.settingsStorage.setDbEnvIFNeeded(key, toAdd[key], tx)
+                }
+            }, "persist environment settings")
             this.backupManager?.notifyBackupTable('admin_settings')
         }
         this.settings = next
@@ -208,11 +215,14 @@ export default class SettingsManager {
         if (changed.length === 0) {
             return false
         }
-        for (const { env, field } of changed) {
-            await this.storage.settingsStorage.setDbEnvIFNeeded(env, String(next[field]))
-        }
+        // Persist the mode and its credentials together, including on a switch from cloud.
+        await this.storage.StartTransaction(async tx => {
+            for (const { env, field } of changed) {
+                await this.storage.settingsStorage.setDbEnvIFNeeded(env, String(next[field]), tx)
+            }
+        }, "update remote backup")
         this.settings.backupSettings = next
-        if (next.cloudEnabled || next.sftpEnabled) {
+        if (next.remote !== "disabled" || next.localPath.trim()) {
             void this.backupManager?.uploadAllTables()
         }
         return true

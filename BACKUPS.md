@@ -13,6 +13,12 @@ Lightning.Pub can automatically save an encrypted backup of your accounts, balan
 
 This is not a full copy of your node. Payment history is not included, and recovering channel funds does not mean reopening the channels as they were. See [Limits and Precautions](#limits-and-precautions) before relying on a restore.
 
+## Before upgrading or restoring an older backup
+
+**Managed backups are the default.** Pub reads only `BACKUP_REMOTE` for the remote destination. The former `BACKUP_CLOUD_ENABLED` and `BACKUP_SFTP_ENABLED` flags are ignored, including values saved in SQLite or an older backup. No automatic conversion runs.
+
+If you want to avoid uploads to the managed service, set `BACKUP_REMOTE=sftp` with your own host or `BACKUP_REMOTE=disabled` **before the first start or restore**. A local folder or SFTP credentials alone do not select a remote mode. The managed service can see connection timing, filenames and sizes even though the contents are encrypted.
+
 ## Enable Backups
 
 In the setup wizard, choose a backup option and finish setup:
@@ -21,13 +27,13 @@ In the setup wizard, choose a backup option and finish setup:
 |---|---|
 | Managed backup | Your node's recovery phrase. Pub handles the server account automatically. |
 | Your own SFTP server | A server address, SSH port, and writable SFTP account. Keep its login details if you supply your own username or password. |
-| Manual backups | You are responsible for keeping a usable backup yourself. Choosing this option does not create an automatic remote backup. |
+| No remote backup | Any configured local backup folder stays active. Keep a copy on another device in case this disk fails. |
 
 Pub must have the node's recovery phrase to create backups. This is normally the case when Pub created or restored the wallet. Connecting Pub to an existing LND wallet does not give it that wallet's phrase.
 
 After pairing an admin wallet, open the node's recovery phrase in that wallet. Write down all 24 words in order. Check your copy against the wallet, then select **I saved all 24 words** on the wizard's Node Status page. The confirmation stores only an acknowledgement for this app in your browser. It never asks you to enter the words. A different browser may show the reminder again.
 
-When you restore a node, the wizard keeps its saved backup choice. Finishing setup does not automatically switch a restored node from manual to managed backups.
+When a backup contains a saved `BACKUP_REMOTE` choice, the wizard uses that choice unless the environment overrides it. Selecting a restore source does not change the upload destination.
 
 ### Managed Backup
 
@@ -53,9 +59,10 @@ If you leave the username or password unset, Pub uses a value derived from the n
 
 ### Local Copy
 
-To also write backups to a local folder, set this in Pub's environment:
+For local-only backups, set both values below. For an additional local copy alongside cloud or SFTP, keep your chosen remote mode and set only the path.
 
 ```dotenv
+BACKUP_REMOTE=disabled
 BACKUP_LOCAL_PATH=/path/to/backups
 ```
 
@@ -69,15 +76,16 @@ If you configure Pub without the wizard, these are the available settings:
 
 | Setting | Purpose |
 |---|---|
-| `BACKUP_CLOUD_ENABLED=true` | Enable managed backups. |
-| `BACKUP_SFTP_ENABLED=true` | Enable backups to your own SFTP server. |
+| `BACKUP_REMOTE=cloud` | Use managed backups (default). |
+| `BACKUP_REMOTE=sftp` | Use your own SFTP server. A host is required. |
+| `BACKUP_REMOTE=disabled` | Disable remote uploads. Local copies remain independent. |
 | `BACKUP_SFTP_HOST` | Your SFTP server address. |
 | `BACKUP_SFTP_PORT` | SSH port; defaults to `22`. |
 | `BACKUP_SFTP_USER` / `BACKUP_SFTP_PASS` | Your login, if not using the phrase-derived values. |
 | `BACKUP_SFTP_HOST_FINGERPRINT` | Your server's verified `SHA256:...` fingerprint. |
 | `BACKUP_LOCAL_PATH` | Folder for a local backup copy. |
 
-Environment settings take precedence over the wizard and dashboard. Setting any remote-backup option in the environment locks changes to the remote destination in the UI. Local copies are configured through the environment only.
+Choose one remote mode. Pub rejects invalid modes and incomplete SFTP destinations without falling back to cloud. Pub saves environment overrides in SQLite, so removing a variable retains the last saved choice. Setting any remote-backup option in the environment locks changes to the remote destination in the UI. Local copies are configured through the environment only.
 
 ## When Backups Run
 

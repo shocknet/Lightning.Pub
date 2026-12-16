@@ -2,6 +2,12 @@
 
 Branch `fix/wizard-backup-recovery` starts at `v0.5.1` (`257b95d0`). Review with `git diff v0.5.1...HEAD`. There is no database migration, new RPC, or backup format change.
 
+## Remote destination change
+
+`BACKUP_REMOTE` is the only remote selector. An explicit environment value overwrites the saved setting. With neither present, Pub selects `cloud`. The wizard and dashboard keep their existing RPC shapes. Local copies can accompany any mode.
+
+**Upgrade impact** — Operators using custom or manual backups must set `sftp` or `disabled` before startup or restore if they have no saved `BACKUP_REMOTE`. Legacy flags are ignored. Confirm this change is in the release notes before tagging.
+
 ## What failed
 
 On an empty destination, a failed startup address lookup left Pub with no `indexes` row. The publisher skipped that row, committed the other files, and let a swap flush succeed. The restore reader rejected the same manifest. The failure could persist until the next address or restart.
@@ -32,7 +38,7 @@ For an appliance smoke test, use disposable wallets and a separate backup direct
 
 1. Fail the first address lookup, then let it recover without creating an address. Check that the previous manifest remains unchanged, a configured swap flush fails during the outage, and the retry produces a readable backup.
 2. Interrupt the backup stream, change channel state, and reconnect without another channel event. Verify that the next backup contains the new channel state.
-3. Set `BACKUP_CLOUD_ENABLED=false` in the environment. Selecting managed backup should show an error. Keeping manual backup should work.
+3. Set `BACKUP_REMOTE=disabled` in the environment. Selecting managed backup should show an error. Keeping manual backup should work.
 4. Complete a restore, use Back, and verify empty secret fields. Pair the admin wallet, acknowledge the offline copy, then reload. Check that another app still gets its own reminder.
 
 The automated checks used a simulated LND stream and local SFTP servers. Mobile-width Chrome checks with mocked wizard responses passed for Back navigation, rejected backup settings, and acknowledgement persistence after reload. A live appliance restore and managed-service upload still need integration coverage.

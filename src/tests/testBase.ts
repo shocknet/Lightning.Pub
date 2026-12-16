@@ -76,6 +76,7 @@ export const SetupTest = async (d: Describe, chainTools: ChainTools, overrideFun
     }
     const { settingsManager, restore, unlocker } = initOk
     settingsManager.OverrideTestSettings(s => {
+        s.backupSettings.remote = 'disabled'
         s.liquiditySettings.disableLiquidityProvider = true
         s.liquiditySettings.liquidityProviderPub = ""
         s.liquiditySettings.useOnlyLiquidityProvider = false

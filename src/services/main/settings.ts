@@ -313,8 +313,7 @@ export const LoadSwapsSettingsFromEnv = (dbEnv: Record<string, string | undefine
 }
 
 export type BackupSettings = {
-    cloudEnabled: boolean
-    sftpEnabled: boolean
+    remote: "cloud" | "sftp" | "disabled"
     sftpHost: string
     sftpUser: string
     sftpPass: string
@@ -324,13 +323,24 @@ export type BackupSettings = {
 }
 
 export const LoadBackupSettingsFromEnv = (dbEnv: Record<string, string | undefined>, addToDb?: EnvCacher): BackupSettings => {
+    const remote = chooseEnv("BACKUP_REMOTE", dbEnv, "cloud", addToDb).trim().toLowerCase()
+    if (remote !== "cloud" && remote !== "sftp" && remote !== "disabled") {
+        throw new Error("BACKUP_REMOTE must be cloud, sftp, or disabled")
+    }
+    const sftpHost = chooseEnv("BACKUP_SFTP_HOST", dbEnv, "", addToDb).trim()
+    const sftpPort = Number(chooseEnv("BACKUP_SFTP_PORT", dbEnv, "22", addToDb))
+    if (remote === "sftp") {
+        if (!sftpHost || /\s/.test(sftpHost)) throw new Error("BACKUP_REMOTE=sftp requires BACKUP_SFTP_HOST without spaces")
+        if (!Number.isSafeInteger(sftpPort) || sftpPort < 1 || sftpPort > 65535) {
+            throw new Error("BACKUP_SFTP_PORT must be between 1 and 65535")
+        }
+    }
     return {
-        cloudEnabled: chooseEnvBool("BACKUP_CLOUD_ENABLED", dbEnv, false, addToDb),
-        sftpEnabled: chooseEnvBool("BACKUP_SFTP_ENABLED", dbEnv, false, addToDb),
-        sftpHost: chooseEnv("BACKUP_SFTP_HOST", dbEnv, "backup.lightning.pub", addToDb),
+        remote,
+        sftpHost,
         sftpUser: chooseEnv("BACKUP_SFTP_USER", dbEnv, "", addToDb),
         sftpPass: chooseEnv("BACKUP_SFTP_PASS", dbEnv, "", addToDb),
-        sftpPort: chooseEnvInt("BACKUP_SFTP_PORT", dbEnv, 22, addToDb),
+        sftpPort,
         sftpHostFingerprint: chooseEnv("BACKUP_SFTP_HOST_FINGERPRINT", dbEnv, "", addToDb),
         localPath: chooseEnv("BACKUP_LOCAL_PATH", dbEnv, "", addToDb),
     }

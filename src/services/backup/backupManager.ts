@@ -29,11 +29,8 @@
 // Local is written first so a stalled remote cannot
 // block the on-disk copy. Shutdown stops waiting on a remote already in flight so the final
 // local snapshot can run, and bounds every remote, including remote-only and a failed local
-// write. Destinations that share host, port, and username are one physical destination: env
-// can enable managed cloud and custom SFTP against the same account, and cleanup must not
-// treat another active publication's shards as abandoned. Remotes to distinct identities run
-// in parallel and keep one SSH session for the whole publish (read, list, uploads, rename,
-// deletes). Failed batches retry with backoff.
+// write. A single remote mode selects either managed cloud or custom SFTP. Each
+// publish uses one SSH session for reads, uploads and cleanup. Failed batches retry with backoff.
 
 import fs from 'fs'
 import path from 'path'
@@ -186,11 +183,7 @@ export class BackupManager {
 
     private hasDestination(): boolean {
         const bs = this.settings.getSettings().backupSettings
-        const hasDest =
-            bs.cloudEnabled ||
-            bs.sftpEnabled ||
-            !!bs.localPath?.trim()
-        return hasDest
+        return bs.remote !== 'disabled' || !!bs.localPath?.trim()
     }
 
     /**
@@ -508,10 +501,9 @@ export class BackupManager {
     private configuredDests(): BackupDest[] {
         const bs = this.settings.getSettings().backupSettings
         const dests: BackupDest[] = []
-        if (bs.cloudEnabled) {
+        if (bs.remote === 'cloud') {
             dests.push({ type: 'cloud', config: cloudSftpConfig(this.keys.sftpUser, this.keys.sftpPrivateKey) })
-        }
-        if (bs.sftpEnabled) {
+        } else if (bs.remote === 'sftp') {
             dests.push({
                 type: 'sftp',
                 config: {
@@ -527,9 +519,7 @@ export class BackupManager {
         if (localDir) {
             dests.push({ type: 'local', dir: localDir })
         }
-        // Keep the first of each physical identity. Cloud is pushed before custom SFTP so
-        // an alias still uses cloud sign-up rather than a second writer to the same account.
-        return this.uniqueDests(dests)
+        return dests
     }
 
     /**

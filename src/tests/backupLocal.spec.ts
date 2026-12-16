@@ -174,7 +174,7 @@ export default async (T: StorageTestBase) => {
     await testShutdownDoesNotSucceedCriticalFlushWithoutCommit(T)
     await testUploadAllTablesSurvivesRemoteFailure(T)
     await testConfiguredDestsDedupsCloudSftpAlias(T)
-    await testConfiguredDestsKeepsDistinctRemotes(T)
+    await testExclusiveRemoteModes(T)
     await testAliasedRemotesDoNotDropInFlightShards(T)
     await testHostnameCaseAliasKeepsCiphertext(T)
 }
@@ -796,8 +796,7 @@ const testGateNoDestination = async (T: StorageTestBase) => {
     await settings.InitSettings()
     settings.OverrideTestSettings(s => {
         s.backupSettings.localPath = ''
-        s.backupSettings.cloudEnabled = false
-        s.backupSettings.sftpEnabled = false
+        s.backupSettings.remote = 'disabled'
         return s
     })
     const backup = new BackupManager(T.storage, settings)
@@ -815,6 +814,7 @@ const testGateNoSeed = async (T: StorageTestBase) => {
     const dir = tempBackupDir()
     settings.OverrideTestSettings(s => {
         s.backupSettings.localPath = dir
+        s.backupSettings.remote = 'disabled'
         return s
     })
     const backup = new BackupManager(T.storage, settings)
@@ -1483,8 +1483,7 @@ const localBackupSettings = async (T: StorageTestBase, dir: string) => {
     await settings.InitSettings()
     settings.OverrideTestSettings(s => {
         s.backupSettings.localPath = dir
-        s.backupSettings.cloudEnabled = false
-        s.backupSettings.sftpEnabled = false
+        s.backupSettings.remote = 'disabled'
         return s
     })
     return settings
@@ -1563,8 +1562,7 @@ const testLocalRoundtrip = async (T: StorageTestBase) => {
     await settings.InitSettings()
     settings.OverrideTestSettings(s => {
         s.backupSettings.localPath = dir
-        s.backupSettings.cloudEnabled = false
-        s.backupSettings.sftpEnabled = false
+        s.backupSettings.remote = 'disabled'
         return s
     })
 
@@ -1670,6 +1668,9 @@ const testRestoreReloadsLiveSettings = async (T: StorageTestBase) => {
     try {
         const sourceSettings = new SettingsManager(T.storage)
         await sourceSettings.InitSettings()
+        await sourceSettings.updateRemoteBackup({
+            enabled: false, host: '', port: 22, user: '', pass: '', host_fingerprint: '',
+        })
         await sourceSettings.updateOnchainConfTiers({
             tier1LimitSats: 500_000,
             tier1Confs: 2,
@@ -1696,6 +1697,7 @@ const testRestoreReloadsLiveSettings = async (T: StorageTestBase) => {
         })
         T.expect(result.error || '').to.equal('')
         T.expect(result.success).to.equal(true)
+        T.expect(destSettings.getSettings().backupSettings.remote).to.equal('disabled')
         T.expect(destSettings.getSettings().lspSettings.channelThreshold).to.equal(1_500_000)
         T.expect(destSettings.getSettings().lndSettings.tier1LimitSats).to.equal(500_000)
         T.expect(destSettings.getSettings().lndSettings.tier1Confs).to.equal(2)
@@ -1875,8 +1877,7 @@ const writeLocalBackup = async (T: StorageTestBase, dir: string, addressCount?: 
     await settings.InitSettings()
     settings.OverrideTestSettings(s => {
         s.backupSettings.localPath = dir
-        s.backupSettings.cloudEnabled = false
-        s.backupSettings.sftpEnabled = false
+        s.backupSettings.remote = 'disabled'
         return s
     })
     const backup = new BackupManager(T.storage, settings)
@@ -2340,8 +2341,7 @@ const localAndSftpSettings = async (T: StorageTestBase, dir: string) => {
     await settings.InitSettings()
     settings.OverrideTestSettings(s => {
         s.backupSettings.localPath = dir
-        s.backupSettings.cloudEnabled = false
-        s.backupSettings.sftpEnabled = true
+        s.backupSettings.remote = 'sftp'
         s.backupSettings.sftpHost = '127.0.0.1'
         s.backupSettings.sftpPort = 1
         s.backupSettings.sftpUser = 'pub'
@@ -2577,8 +2577,7 @@ const sftpOnlySettings = async (T: StorageTestBase) => {
     await settings.InitSettings()
     settings.OverrideTestSettings(s => {
         s.backupSettings.localPath = ''
-        s.backupSettings.cloudEnabled = false
-        s.backupSettings.sftpEnabled = true
+        s.backupSettings.remote = 'sftp'
         s.backupSettings.sftpHost = '127.0.0.1'
         s.backupSettings.sftpPort = 1
         s.backupSettings.sftpUser = 'pub'
@@ -2608,13 +2607,12 @@ const testUploadAllTablesSurvivesRemoteFailure = async (T: StorageTestBase) => {
     T.d('uploadAllTables resolves when every remote destination fails')
 }
 
-const cloudAndAliasSettings = async (T: StorageTestBase, sftpHost: string, sftpUser = '') => {
+const cloudSettingsWithSavedHost = async (T: StorageTestBase, sftpHost: string, sftpUser = '') => {
     const settings = new SettingsManager(T.storage)
     await settings.InitSettings()
     settings.OverrideTestSettings(s => {
         s.backupSettings.localPath = ''
-        s.backupSettings.cloudEnabled = true
-        s.backupSettings.sftpEnabled = true
+        s.backupSettings.remote = 'cloud'
         s.backupSettings.sftpHost = sftpHost
         s.backupSettings.sftpPort = 22
         s.backupSettings.sftpUser = sftpUser
@@ -2627,7 +2625,7 @@ const cloudAndAliasSettings = async (T: StorageTestBase, sftpHost: string, sftpU
 const testConfiguredDestsDedupsCloudSftpAlias = async (T: StorageTestBase) => {
     T.d('starting testConfiguredDestsDedupsCloudSftpAlias')
     for (const sftpHost of [CLOUD_SFTP_HOST, CLOUD_SFTP_HOST.toUpperCase()]) {
-        const backup = new BackupManager(T.storage, await cloudAndAliasSettings(T, sftpHost))
+        const backup = new BackupManager(T.storage, await cloudSettingsWithSavedHost(T, sftpHost))
         await backup.InitKeys(TEST_SEED)
         try {
             const dests = (backup as any).configuredDests() as { type: string, config: { host: string, username: string } }[]
@@ -2649,25 +2647,28 @@ const testConfiguredDestsDedupsCloudSftpAlias = async (T: StorageTestBase) => {
             await backup.shutdown()
         }
     }
-    T.d('managed cloud plus custom SFTP to the same account is one destination')
+    T.d('managed cloud retains a single storage identity across host aliases')
 }
 
-const testConfiguredDestsKeepsDistinctRemotes = async (T: StorageTestBase) => {
-    T.d('starting testConfiguredDestsKeepsDistinctRemotes')
-    const otherHost = new BackupManager(T.storage, await cloudAndAliasSettings(T, 'sftp.example.com', 'pub'))
-    await otherHost.InitKeys(TEST_SEED)
-    const otherUser = new BackupManager(T.storage, await cloudAndAliasSettings(T, CLOUD_SFTP_HOST, 'other-user'))
-    await otherUser.InitKeys(TEST_SEED)
-    try {
-        T.expect((otherHost as any).configuredDests().map((d: { type: string }) => d.type).sort()).to.deep.equal(['cloud', 'sftp'])
-        T.expect((otherUser as any).configuredDests().map((d: { type: string }) => d.type).sort()).to.deep.equal(['cloud', 'sftp'])
-    } finally {
-        ;(otherHost as any).publishDest = async () => {}
-        ;(otherUser as any).publishDest = async () => {}
-        await otherHost.shutdown()
-        await otherUser.shutdown()
-    }
-    T.d('cloud and custom SFTP stay separate when host or username differs')
+const testExclusiveRemoteModes = async (T: StorageTestBase) => {
+    T.d('starting testExclusiveRemoteModes')
+    const settings = await cloudSettingsWithSavedHost(T, 'sftp.example.com', 'pub')
+    const backup = new BackupManager(T.storage, settings)
+    await backup.InitKeys(TEST_SEED)
+    const bs = settings.getSettings().backupSettings
+    const dests = () => (backup as any).configuredDests().map((d: { type: string }) => d.type)
+    T.expect(dests()).to.deep.equal(['cloud'])
+    bs.remote = 'sftp'
+    T.expect(dests()).to.deep.equal(['sftp'])
+    T.expect((backup as any).configuredDests()[0].config.host).to.equal('sftp.example.com')
+    bs.localPath = 'local-copy'
+    T.expect(dests()).to.deep.equal(['sftp', 'local'])
+    bs.remote = 'disabled'
+    T.expect(dests()).to.deep.equal(['local'])
+    bs.localPath = ''
+    T.expect(dests()).to.deep.equal([])
+    await backup.shutdown()
+    T.d('only one remote can be selected and the local copy stays independent')
 }
 
 const expectLiveCiphertext = (T: StorageTestBase, files: Map<string, Buffer>, shards: Map<string, Buffer>) => {
@@ -2728,7 +2729,7 @@ const bindMemoryDestIo = (backup: BackupManager, files: Map<string, Buffer>, opt
 
 const testAliasedRemotesDoNotDropInFlightShards = async (T: StorageTestBase) => {
     T.d('starting testAliasedRemotesDoNotDropInFlightShards')
-    const backup = new BackupManager(T.storage, await cloudAndAliasSettings(T, CLOUD_SFTP_HOST))
+    const backup = new BackupManager(T.storage, await cloudSettingsWithSavedHost(T, CLOUD_SFTP_HOST))
     backup.retryBaseMs = 60_000
     await backup.InitKeys(TEST_SEED)
     const files = new Map<string, Buffer>()
@@ -2774,7 +2775,7 @@ const testAliasedRemotesDoNotDropInFlightShards = async (T: StorageTestBase) => 
 const testHostnameCaseAliasKeepsCiphertext = async (T: StorageTestBase) => {
     T.d('starting testHostnameCaseAliasKeepsCiphertext')
     const mixedHost = CLOUD_SFTP_HOST.toUpperCase()
-    const backup = new BackupManager(T.storage, await cloudAndAliasSettings(T, mixedHost))
+    const backup = new BackupManager(T.storage, await cloudSettingsWithSavedHost(T, mixedHost))
     backup.retryBaseMs = 60_000
     await backup.InitKeys(TEST_SEED)
     const files = new Map<string, Buffer>()

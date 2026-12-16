@@ -278,8 +278,7 @@ export class Wizard {
     }
 }
 
-// Check before the first wizard write. Environment values win even when the
-// configured value is "false". An unchanged, locked destination is allowed.
+// Check before the first wizard write. An unchanged, locked destination is allowed.
 export async function validateWizardBackup(settings: SettingsManager, unlocker: Pick<Unlocker, 'HasSeedForNode'>, remote: WizardTypes.RemoteBackup) {
     assertRemoteBackup(remote)
     const current = settings.getSettings().backupSettings
