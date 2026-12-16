@@ -59,7 +59,9 @@ install_npm_deps() {
   cd "$INSTALL_DIR"
 
   log "${PRIMARY_COLOR}Installing${RESET_COLOR} npm dependencies..."
-  npm ci --omit=dev --omit=optional > npm_install.log 2>&1
+  # Older npm versions ignore allowScripts. Only run our verified SQLite installer.
+  { npm ci --omit=dev --omit=optional --ignore-scripts &&
+    node scripts/install-sqlite.js; } > npm_install.log 2>&1
   local npm_exit_code=$?
 
   if [ $npm_exit_code -ne 0 ]; then

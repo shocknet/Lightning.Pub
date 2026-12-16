@@ -245,6 +245,15 @@ After switching branches, use `npm ci` to install the versions in the lockfile.
 For optional native add-ons, `npm ci --omit=optional` leaves them out; required
 native modules such as SQLite still need to install successfully.
 
+The installer skips dependency scripts and runs `node scripts/install-sqlite.js`
+to verify the SQLite release archive against `scripts/sqlite-sha256.json` before
+extracting it. It checks cached copies too. No compiler is required. For a manual
+install with older npm versions that ignore `allowScripts`, run
+`npm ci --ignore-scripts` followed by `node scripts/install-sqlite.js` to avoid
+running the upstream downloader first. Use Node 24 if your platform has no
+pinned prebuild. When updating better-sqlite3, verify the new release archives
+and update the checksums alongside the package and lockfile.
+
 To compile the test suite, install development dependencies with `npm ci` and run
 `npm run build:test`. `npm test` builds and runs the suite; its integration tests
 require the regtest services described in `src/tests/docker-compose.yml`.

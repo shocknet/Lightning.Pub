@@ -1,0 +1,22 @@
+{
+  "better-sqlite3-v12.8.0-node-v137-darwin-arm64.tar.gz": "936d5da12edd5cd0cc6ae8fbec2e36b87791ae0efee6df243cfe178e2ed45851",
+  "better-sqlite3-v12.8.0-node-v137-darwin-x64.tar.gz": "1644dacc984ef474e0b41aafe0405c57d5abcdf72265224485ca303b745254cd",
+  "better-sqlite3-v12.8.0-node-v137-linux-arm.tar.gz": "26623ffb171426f98e29016bd1679f5405346c1dc060cd04f8a7f62cced9f3fb",
+  "better-sqlite3-v12.8.0-node-v137-linux-arm64.tar.gz": "a99543ff7e7bee94155d0081d2f22bc5c1d00a0a3458e015cbf7ca8bf5ff441f",
+  "better-sqlite3-v12.8.0-node-v137-linux-x64.tar.gz": "ae18c7647f5ebbfbacb243fab73bf872be5bc2d65830d96de7be8789ff27a513",
+  "better-sqlite3-v12.8.0-node-v137-linuxmusl-arm.tar.gz": "d64e98487fa044f6d7320442a0b44dbe69cf22f698de9ec2934792347e50ece0",
+  "better-sqlite3-v12.8.0-node-v137-linuxmusl-arm64.tar.gz": "0b8786007da2cbcb4d04642cd574c53033c2c4747e49d8fa4474670203cf4a9b",
+  "better-sqlite3-v12.8.0-node-v137-linuxmusl-x64.tar.gz": "2dfa84812a50af941edbf32baf32d22b3d9fa9c5ebae5f401922d3f3b89e644c",
+  "better-sqlite3-v12.8.0-node-v137-win32-arm64.tar.gz": "681c85b5e4fb5bf60fb56fca9b704f5971a59c9c4a79a2782c22ad5bb92c14d0",
+  "better-sqlite3-v12.8.0-node-v137-win32-x64.tar.gz": "cf91c2200c721b717a0562ecb399f60575566c5507e72426c96fb85ad2dd3d57",
+  "better-sqlite3-v12.8.0-node-v141-darwin-arm64.tar.gz": "b662145db375b572a9db220676e38758148b8e5d2113eaab7b8a4da265861d95",
+  "better-sqlite3-v12.8.0-node-v141-darwin-x64.tar.gz": "000597780df34bd83477e9ea0c0929862ab6bd475fddeda49c4556dc1da10903",
+  "better-sqlite3-v12.8.0-node-v141-linux-arm.tar.gz": "5ada2ec46b7c0e2297a7bc2edc03e26fc18c9de0668c5fa85a136b96047f48d8",
+  "better-sqlite3-v12.8.0-node-v141-linux-arm64.tar.gz": "3989a53bc4c73a41f9dc6b3d7fa93c98da9aed230b9214d0056370ec7ad238cc",
+  "better-sqlite3-v12.8.0-node-v141-linux-x64.tar.gz": "c55c424dfe6a73b031fcf488f2f10f63e9f56a9634d86e22609ed23217b054b6",
+  "better-sqlite3-v12.8.0-node-v141-linuxmusl-arm.tar.gz": "29698df3a2772557520f8c1753f0a452ce4d6184e2e42e85485cd6a0cb5d5d3a",
+  "better-sqlite3-v12.8.0-node-v141-linuxmusl-arm64.tar.gz": "7777465bbead039db902df5c03c80c8979bfd6b418a467d183e44a2dfc9b648a",
+  "better-sqlite3-v12.8.0-node-v141-linuxmusl-x64.tar.gz": "8e74ff44a47a8ded602a85c5bf3530293f4d250b38db6d57224e0014611f912d",
+  "better-sqlite3-v12.8.0-node-v141-win32-arm64.tar.gz": "af66df47ca39ca22bf244eeea79d59d712cc4e4b2e380165bd5a63114b777c41",
+  "better-sqlite3-v12.8.0-node-v141-win32-x64.tar.gz": "d90dd674823847954bcab2ce575fe7b2ad47bc14a6002422a3885c44567aba8f"
+}
