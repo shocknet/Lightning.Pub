@@ -15,6 +15,7 @@ export const initBootstrappedInstance = async (T: TestBase) => {
     const { settingsManager, restore, unlocker } = initOk
     const thirdNodeSettings = LoadCarolLndSettingsFromEnv()
     settingsManager.OverrideTestSettings(s => {
+        s.backupSettings.remote = 'disabled'
         s.liquiditySettings.useOnlyLiquidityProvider = true
         s.liquiditySettings.liquidityProviderPub = T.app.publicKey
         s.lndNodeSettings = thirdNodeSettings

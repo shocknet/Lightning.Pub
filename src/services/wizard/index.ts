@@ -6,7 +6,10 @@ import SettingsManager from "../main/settingsManager.js"
 import Storage from '../storage/index.js'
 import { Unlocker } from "../main/unlocker.js"
 import { AdminManager } from '../main/adminManager.js';
-import { assertRemoteBackup, DEFAULT_SFTP_PORT, pickDefaultApp, remoteBackupFromSettings, wizardFirstRun } from '../main/adminNodeSettings.js'
+import {
+    assertRemoteBackup, backupSettingsFromRemote, changedRemoteBackupSettings,
+    isRemoteBackupEnvLocked, DEFAULT_SFTP_PORT, pickDefaultApp, remoteBackupFromSettings, wizardFirstRun,
+} from '../main/adminNodeSettings.js'
 import { RestoreManager } from '../backup/restoreManager.js'
 import { applyWizardDefaultApp } from './defaultApp.js'
 const { nprofileEncode } = nip19
@@ -221,13 +224,7 @@ export class Wizard {
             relay_url_CustomCheck: relay => relay !== '',
         })
         if (err != null) { throw new Error(err.message) }
-        assertRemoteBackup(req.remote_backup)
-
-        const has_seed = await this.unlocker.HasSeedForNode()
-        if (!has_seed && req.remote_backup.enabled) {
-            this.log("Ignoring request to enable remote backup because no seed is available")
-            req.remote_backup = { ...req.remote_backup, enabled: false }
-        }
+        await validateWizardBackup(this.settings, this.unlocker, req.remote_backup)
 
         const pendingConfig = { sourceName: req.source_name, relayUrl: req.relay_url, automateLiquidity: req.automate_liquidity }
 
@@ -278,5 +275,18 @@ export class Wizard {
         })
         if (err != null) throw new Error(err.message)
         return this.restoreManager.RestoreFromSource(req)
+    }
+}
+
+// Check before the first wizard write. An unchanged, locked destination is allowed.
+export async function validateWizardBackup(settings: SettingsManager, unlocker: Pick<Unlocker, 'HasSeedForNode'>, remote: WizardTypes.RemoteBackup) {
+    assertRemoteBackup(remote)
+    const current = settings.getSettings().backupSettings
+    const requested = backupSettingsFromRemote(current, remote)
+    if (isRemoteBackupEnvLocked() && changedRemoteBackupSettings(current, requested).length) {
+        throw new Error("Backup settings are controlled by the environment. Keep the configured destination or change the environment.")
+    }
+    if (remote.enabled && !await unlocker.HasSeedForNode()) {
+        throw new Error("Pub cannot access the wallet recovery phrase. Retry or select manual backups.")
     }
 }

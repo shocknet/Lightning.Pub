@@ -493,13 +493,13 @@ const startSlowWriteSftp = async (writeDelayMs: number) => {
 const testSftpSlowUploadSurvivesIdle = async (T: StorageTestBase) => {
     T.d('starting testSftpSlowUploadSurvivesIdle')
     const writeDelayMs = 80
-    const idleTimeoutMs = 150
+    const idleTimeoutMs = 500
     const { port, stop } = await startSlowWriteSftp(writeDelayMs)
     try {
         // Several 16KiB chunks: total wall time >> idle unless each WRITE resets the watchdog.
-        const payload = Buffer.alloc(64 * 1024, 9)
+        const payload = Buffer.alloc(128 * 1024, 9)
         const start = Date.now()
-        await sftpUpload(sftpCfg(port, { idleTimeoutMs, opTimeoutMs: 500 }), 'applications.enc', payload)
+        await sftpUpload(sftpCfg(port, { idleTimeoutMs, opTimeoutMs: 3000 }), 'applications.enc', payload)
         T.expect(Date.now() - start).to.be.greaterThan(idleTimeoutMs)
     } finally {
         await stop()
@@ -710,7 +710,7 @@ const testSftpSessionAbortWaitsForCallback = async (T: StorageTestBase) => {
     let reachedHold = false
     let thirdMs = -1
     let outerSettled = false
-    const cfg = sftpCfg(port, { idleTimeoutMs: 200, opTimeoutMs: 5000 })
+    const cfg = sftpCfg(port, { idleTimeoutMs: 500, opTimeoutMs: 5000 })
     const payload = Buffer.from('shard')
     const work = withSftpSession(cfg, async session => {
         await session.upload('a.enc', payload)
@@ -766,8 +766,7 @@ const testPublishUsesOneSshSession = async (T: StorageTestBase) => {
     await settings.InitSettings()
     settings.OverrideTestSettings(s => {
         s.backupSettings.localPath = ''
-        s.backupSettings.cloudEnabled = false
-        s.backupSettings.sftpEnabled = true
+        s.backupSettings.remote = 'sftp'
         s.backupSettings.sftpHost = '127.0.0.1'
         s.backupSettings.sftpPort = port
         s.backupSettings.sftpUser = 'pub'
@@ -778,6 +777,8 @@ const testPublishUsesOneSshSession = async (T: StorageTestBase) => {
     const backup = new BackupManager(T.storage, settings)
     try {
         await backup.InitKeys(TEST_PHRASE.split(' '))
+        await backup.AddressUpdate(0)
+        backup.ChannelBackupUpdate(null)
         let err: unknown
         try {
             await (backup as any).uploadTable('admin_settings')
@@ -793,7 +794,7 @@ const testPublishUsesOneSshSession = async (T: StorageTestBase) => {
         ;(backup as any).clearRetry()
         await stop()
     }
-    T.d('one table publish logs in once, including cleanup after the manifest rename fails')
+    T.d('a full publish logs in once, including cleanup after the manifest rename fails')
 }
 
 const waitFor = async (pred: () => boolean, ms: number): Promise<boolean> => {

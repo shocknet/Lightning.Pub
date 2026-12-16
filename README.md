@@ -328,28 +328,26 @@ The command saves a private SQLite backup, replaces the application key pair in 
 
 ### Backups
 
-Pub backs up user balances and channel state with one secret, the LND seed. Each table is encrypted on the node before it is uploaded, so the server that stores it cannot read it. Choose where the files go:
+Pub encrypts user balances and channel recovery data on the node using keys derived from the LND seed. **Remote backups are off by default.** Select a destination in the wizard or set `BACKUP_REMOTE`.
 
-- **Managed backup server**: nothing to set up. An ed25519 SFTP key is derived from the seed, so the same 24 words find the backup on restore.
-- **Your own SFTP server**: a host and, if you have it, the server's host-key fingerprint (`ssh-keygen -lf` on that machine). Optional username/password; unset uses the seed-derived password login.
-- **A folder on this machine**: `BACKUP_LOCAL_PATH` (environment only).
+**To keep remote backups running after upgrading**, set `BACKUP_REMOTE=cloud` for managed backups or `BACKUP_REMOTE=sftp` for your own server before restarting. Pub ignores the old `BACKUP_CLOUD_ENABLED` and `BACKUP_SFTP_ENABLED` flags. Specifying a host or local folder alone leaves the default in effect.
 
-With none of these set, every file stays on this disk, and a dead disk can take channel funds and user balances with it.
+| `BACKUP_REMOTE` | Destination |
+|---|---|
+| `cloud` | Managed service at `backup.lightning.pub`. Pub derives the login key from the seed. |
+| `sftp` | Your own server. Set `BACKUP_SFTP_HOST` and keep a verified host-key fingerprint for recovery. |
+| `disabled` | No remote uploads (default). Set `BACKUP_LOCAL_PATH` for a local copy. |
 
-```bash
-# Managed backup server
-BACKUP_CLOUD_ENABLED=true
+For example, to use your own server and keep an additional local copy, configure the following settings.
 
-# Or your own SFTP server
-BACKUP_SFTP_ENABLED=true
+```dotenv
+BACKUP_REMOTE=sftp
 BACKUP_SFTP_HOST=sftp.example.com
 BACKUP_SFTP_HOST_FINGERPRINT=SHA256:...
-
-# And/or a local folder
 BACKUP_LOCAL_PATH=/var/backups/lightning-pub
 ```
 
-The seed phrase by itself restores on-chain funds. Channel funds and Pub balances also need a current backup. Restore from the CLI. See [BACKUPS.md](BACKUPS.md) for the file layout and commands.
+Channel funds and Pub balances require both the seed phrase and a current backup. See [BACKUPS.md](BACKUPS.md) for setup and recovery instructions.
 
 ### Custom Lightning Address Domain
 

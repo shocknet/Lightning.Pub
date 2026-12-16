@@ -115,7 +115,7 @@ export default async (T: StorageTestBase) => {
     await testGateNoDestination(T)
     await testGateNoSeed(T)
     await testUploadAllTablesWritesEveryShard(T)
-    await testUploadAllTablesWithoutSnapshotsOmitsIndexes(T)
+    await testIncompleteBackupRetries(T)
     await testAtomicLocalReplace(T)
     testParseBackupManifest(T)
     testExpandBackupTableDependencies(T)
@@ -174,7 +174,7 @@ export default async (T: StorageTestBase) => {
     await testShutdownDoesNotSucceedCriticalFlushWithoutCommit(T)
     await testUploadAllTablesSurvivesRemoteFailure(T)
     await testConfiguredDestsDedupsCloudSftpAlias(T)
-    await testConfiguredDestsKeepsDistinctRemotes(T)
+    await testExclusiveRemoteModes(T)
     await testAliasedRemotesDoNotDropInFlightShards(T)
     await testHostnameCaseAliasKeepsCiphertext(T)
 }
@@ -796,8 +796,7 @@ const testGateNoDestination = async (T: StorageTestBase) => {
     await settings.InitSettings()
     settings.OverrideTestSettings(s => {
         s.backupSettings.localPath = ''
-        s.backupSettings.cloudEnabled = false
-        s.backupSettings.sftpEnabled = false
+        s.backupSettings.remote = 'disabled'
         return s
     })
     const backup = new BackupManager(T.storage, settings)
@@ -815,15 +814,23 @@ const testGateNoSeed = async (T: StorageTestBase) => {
     const dir = tempBackupDir()
     settings.OverrideTestSettings(s => {
         s.backupSettings.localPath = dir
+        s.backupSettings.remote = 'disabled'
         return s
     })
     const backup = new BackupManager(T.storage, settings)
     await backup.InitKeys([])
+    let rejected = false
+    try {
+        await backup.flushTablesNow('transaction_swaps')
+    } catch {
+        rejected = true
+    }
+    T.expect(rejected).to.equal(true)
     await backup.notifyBackupTable('admin_settings')
     await backup.shutdown()
     T.expect(listEncFiles(dir)).to.deep.equal([])
     fs.rmSync(dir, { recursive: true, force: true })
-    T.d('empty seed means backups stay no-ops even with localPath')
+    T.d('a configured destination without keys blocks swap flush and writes no shards')
 }
 
 const testUploadAllTablesWritesEveryShard = async (T: StorageTestBase) => {
@@ -849,21 +856,55 @@ const testUploadAllTablesWritesEveryShard = async (T: StorageTestBase) => {
     T.d('uploadAllTables writes every shard immediately, including indexes once both snapshots exist')
 }
 
-const testUploadAllTablesWithoutSnapshotsOmitsIndexes = async (T: StorageTestBase) => {
-    T.d('starting testUploadAllTablesWithoutSnapshotsOmitsIndexes')
+const testIncompleteBackupRetries = async (T: StorageTestBase) => {
+    T.d('starting testIncompleteBackupRetries')
     const dir = tempBackupDir()
-    const backup = new BackupManager(T.storage, await localBackupSettings(T, dir))
+    const settings = await localBackupSettings(T, dir)
+    let ready = false
+    let seedReads = 0
+    const backup = new BackupManager(T.storage, settings, {
+        loadSeed: async () => ++seedReads === 1 ? [] : TEST_SEED,
+        countAddresses: async () => {
+            if (!ready) throw new Error("LND not ready")
+            return 0
+        },
+        syncChannels: async () => { backup.ChannelBackupUpdate(null) },
+    })
+    backup.retryBaseMs = 50
     try {
-        await backup.InitKeys(TEST_SEED)
         await backup.uploadAllTables()
-        T.expect(hasManifestTable(dir, 'indexes')).to.equal(false)
-        T.expect(listEncFiles(dir).length).to.be.greaterThan(0)
-        T.expect(hasManifestTable(dir, 'admin_settings')).to.equal(true)
+        T.expect(fs.existsSync(path.join(dir, BACKUP_MANIFEST_FILENAME))).to.equal(false)
+        let rejected = false
+        try {
+            await backup.flushTablesNow('invoice_swaps')
+        } catch (err: any) {
+            rejected = err.message.includes("LND not ready")
+        }
+        T.expect(rejected).to.equal(true)
+        ready = true
+        await waitUntil(() => hasManifestTable(dir, 'indexes'), 3000, 'snapshot retry failed')
+        const restore = new RestoreManager(T.storage, settings, {} as Unlocker)
+        const files = await restore.fetchSegmentsData({
+            phrase: TEST_PHRASE,
+            source: { type: WizardTypes.RestoreRequest_source_type.LOCAL_PATH, local_path: dir },
+        }, backup.keys)
+        T.expect(files.size).to.equal(BACKUP_TABLE_IDS.length)
+        await backup.flushTablesNow('invoice_swaps')
+        fs.unlinkSync(path.join(dir, BACKUP_MANIFEST_FILENAME))
+        let missing = false
+        try {
+            await backup.flushTablesNow('transaction_swaps')
+        } catch (err: any) {
+            missing = err.message.includes("full refresh")
+        }
+        T.expect(missing).to.equal(true)
+        await backup.flushTablesNow('transaction_swaps')
+        T.expect(hasManifestTable(dir, 'indexes')).to.equal(true)
     } finally {
         await backup.shutdown()
         fs.rmSync(dir, { recursive: true, force: true })
     }
-    T.d('a full upload without address/channel state writes other shards and leaves indexes out of the manifest')
+    T.d('missing LND snapshots and lost manifests block swap flush until a complete backup commits')
 }
 
 const testAtomicLocalReplace = async (T: StorageTestBase) => {
@@ -1406,7 +1447,7 @@ const testRestartFailedUploadAllKeepsFullRefresh = async (T: StorageTestBase) =>
         await restarted.InitKeys(TEST_SEED)
         await restarted.AddressUpdate(5)
         restarted.ChannelBackupUpdate(SAMPLE_SCB)
-        T.expect((restarted as any).fullRefreshRequired).to.equal(false)
+        T.expect((restarted as any).fullRefreshRequired).to.equal(true)
         let failExport = true
         const origExport = (restarted as any).exportTables.bind(restarted)
         ;(restarted as any).exportTables = async (ids: BackupTableId[]) => {
@@ -1442,8 +1483,7 @@ const localBackupSettings = async (T: StorageTestBase, dir: string) => {
     await settings.InitSettings()
     settings.OverrideTestSettings(s => {
         s.backupSettings.localPath = dir
-        s.backupSettings.cloudEnabled = false
-        s.backupSettings.sftpEnabled = false
+        s.backupSettings.remote = 'disabled'
         return s
     })
     return settings
@@ -1522,8 +1562,7 @@ const testLocalRoundtrip = async (T: StorageTestBase) => {
     await settings.InitSettings()
     settings.OverrideTestSettings(s => {
         s.backupSettings.localPath = dir
-        s.backupSettings.cloudEnabled = false
-        s.backupSettings.sftpEnabled = false
+        s.backupSettings.remote = 'disabled'
         return s
     })
 
@@ -1629,6 +1668,9 @@ const testRestoreReloadsLiveSettings = async (T: StorageTestBase) => {
     try {
         const sourceSettings = new SettingsManager(T.storage)
         await sourceSettings.InitSettings()
+        await sourceSettings.updateRemoteBackup({
+            enabled: false, host: '', port: 22, user: '', pass: '', host_fingerprint: '',
+        })
         await sourceSettings.updateOnchainConfTiers({
             tier1LimitSats: 500_000,
             tier1Confs: 2,
@@ -1655,6 +1697,7 @@ const testRestoreReloadsLiveSettings = async (T: StorageTestBase) => {
         })
         T.expect(result.error || '').to.equal('')
         T.expect(result.success).to.equal(true)
+        T.expect(destSettings.getSettings().backupSettings.remote).to.equal('disabled')
         T.expect(destSettings.getSettings().lspSettings.channelThreshold).to.equal(1_500_000)
         T.expect(destSettings.getSettings().lndSettings.tier1LimitSats).to.equal(500_000)
         T.expect(destSettings.getSettings().lndSettings.tier1Confs).to.equal(2)
@@ -1834,8 +1877,7 @@ const writeLocalBackup = async (T: StorageTestBase, dir: string, addressCount?: 
     await settings.InitSettings()
     settings.OverrideTestSettings(s => {
         s.backupSettings.localPath = dir
-        s.backupSettings.cloudEnabled = false
-        s.backupSettings.sftpEnabled = false
+        s.backupSettings.remote = 'disabled'
         return s
     })
     const backup = new BackupManager(T.storage, settings)
@@ -1971,8 +2013,11 @@ const testIndexesWithoutAddressUpdate = async (T: StorageTestBase) => {
     T.d('starting testIndexesWithoutAddressUpdate')
     const dir = tempBackupDir()
     try {
-        await writeLocalBackup(T, dir)
-        T.expect(hasManifestTable(dir, 'indexes')).to.equal(false)
+        // Simulate a pre-fix manifest with an omitted indexes shard.
+        await writeLocalBackup(T, dir, 4)
+        const legacy = readManifest(dir)
+        delete legacy.tables.indexes
+        fs.writeFileSync(path.join(dir, BACKUP_MANIFEST_FILENAME), JSON.stringify(legacy))
         const settings = new SettingsManager(T.storage)
         await settings.InitSettings()
         const restore = new RestoreManager(T.storage, settings, {} as Unlocker)
@@ -2296,8 +2341,7 @@ const localAndSftpSettings = async (T: StorageTestBase, dir: string) => {
     await settings.InitSettings()
     settings.OverrideTestSettings(s => {
         s.backupSettings.localPath = dir
-        s.backupSettings.cloudEnabled = false
-        s.backupSettings.sftpEnabled = true
+        s.backupSettings.remote = 'sftp'
         s.backupSettings.sftpHost = '127.0.0.1'
         s.backupSettings.sftpPort = 1
         s.backupSettings.sftpUser = 'pub'
@@ -2311,6 +2355,8 @@ const testStalledRemoteDoesNotBlockLocal = async (T: StorageTestBase) => {
     T.d('starting testStalledRemoteDoesNotBlockLocal')
     const dir = tempBackupDir()
     const backup = new BackupManager(T.storage, await localAndSftpSettings(T, dir))
+    await backup.AddressUpdate(0)
+    backup.ChannelBackupUpdate(null)
     await backup.InitKeys(TEST_SEED)
     let releaseRemote!: () => void
     const remoteHold = new Promise<void>(resolve => { releaseRemote = resolve })
@@ -2350,6 +2396,8 @@ const testFailedUploadRetries = async (T: StorageTestBase) => {
     const dir = tempBackupDir()
     const backup = new BackupManager(T.storage, await localBackupSettings(T, dir))
     backup.retryBaseMs = 40
+    await backup.AddressUpdate(0)
+    backup.ChannelBackupUpdate(null)
     await backup.InitKeys(TEST_SEED)
     let attempts = 0
     const orig = (backup as any).replaceDest.bind(backup)
@@ -2444,10 +2492,12 @@ const testShutdownFinalLocalNotBlockedByInFlightRemote = async (T: StorageTestBa
     const flush = (backup as any).flushDebounced()
     try {
         await waitUntil(remote.entered, 2000, 'live remote publish did not start')
-        T.expect(hasManifestTable(dir, 'user_balances')).to.equal(false)
+        const initialBalances = readManifest(dir).tables.user_balances
+        T.expect(!!initialBalances).to.equal(true)
         await T.storage.userStorage.IncrementUserBalance(user.user.user_id, 50, 'shutdown-snapshot')
         await withTimeout(backup.shutdown(), 2000, 'shutdown hung behind an in-flight remote upload')
         await withTimeout(flush, 2000, 'in-flight batch stayed queued behind the remote')
+        T.expect(readManifest(dir).tables.user_balances).to.not.equal(initialBalances)
         const keys = await deriveBackupKeys(TEST_PHRASE)
         const rows = decryptTableRows(fs.readFileSync(shardPath(dir, 'user_balances')), keys.encKey).map(decodeBalanceRow)
         T.expect(rows.some(r => r.user_id === user.user.user_id && r.balance_sats === 1284)).to.equal(true)
@@ -2527,8 +2577,7 @@ const sftpOnlySettings = async (T: StorageTestBase) => {
     await settings.InitSettings()
     settings.OverrideTestSettings(s => {
         s.backupSettings.localPath = ''
-        s.backupSettings.cloudEnabled = false
-        s.backupSettings.sftpEnabled = true
+        s.backupSettings.remote = 'sftp'
         s.backupSettings.sftpHost = '127.0.0.1'
         s.backupSettings.sftpPort = 1
         s.backupSettings.sftpUser = 'pub'
@@ -2558,13 +2607,12 @@ const testUploadAllTablesSurvivesRemoteFailure = async (T: StorageTestBase) => {
     T.d('uploadAllTables resolves when every remote destination fails')
 }
 
-const cloudAndAliasSettings = async (T: StorageTestBase, sftpHost: string, sftpUser = '') => {
+const cloudSettingsWithSavedHost = async (T: StorageTestBase, sftpHost: string, sftpUser = '') => {
     const settings = new SettingsManager(T.storage)
     await settings.InitSettings()
     settings.OverrideTestSettings(s => {
         s.backupSettings.localPath = ''
-        s.backupSettings.cloudEnabled = true
-        s.backupSettings.sftpEnabled = true
+        s.backupSettings.remote = 'cloud'
         s.backupSettings.sftpHost = sftpHost
         s.backupSettings.sftpPort = 22
         s.backupSettings.sftpUser = sftpUser
@@ -2577,7 +2625,7 @@ const cloudAndAliasSettings = async (T: StorageTestBase, sftpHost: string, sftpU
 const testConfiguredDestsDedupsCloudSftpAlias = async (T: StorageTestBase) => {
     T.d('starting testConfiguredDestsDedupsCloudSftpAlias')
     for (const sftpHost of [CLOUD_SFTP_HOST, CLOUD_SFTP_HOST.toUpperCase()]) {
-        const backup = new BackupManager(T.storage, await cloudAndAliasSettings(T, sftpHost))
+        const backup = new BackupManager(T.storage, await cloudSettingsWithSavedHost(T, sftpHost))
         await backup.InitKeys(TEST_SEED)
         try {
             const dests = (backup as any).configuredDests() as { type: string, config: { host: string, username: string } }[]
@@ -2599,25 +2647,28 @@ const testConfiguredDestsDedupsCloudSftpAlias = async (T: StorageTestBase) => {
             await backup.shutdown()
         }
     }
-    T.d('managed cloud plus custom SFTP to the same account is one destination')
+    T.d('managed cloud retains a single storage identity across host aliases')
 }
 
-const testConfiguredDestsKeepsDistinctRemotes = async (T: StorageTestBase) => {
-    T.d('starting testConfiguredDestsKeepsDistinctRemotes')
-    const otherHost = new BackupManager(T.storage, await cloudAndAliasSettings(T, 'sftp.example.com', 'pub'))
-    await otherHost.InitKeys(TEST_SEED)
-    const otherUser = new BackupManager(T.storage, await cloudAndAliasSettings(T, CLOUD_SFTP_HOST, 'other-user'))
-    await otherUser.InitKeys(TEST_SEED)
-    try {
-        T.expect((otherHost as any).configuredDests().map((d: { type: string }) => d.type).sort()).to.deep.equal(['cloud', 'sftp'])
-        T.expect((otherUser as any).configuredDests().map((d: { type: string }) => d.type).sort()).to.deep.equal(['cloud', 'sftp'])
-    } finally {
-        ;(otherHost as any).publishDest = async () => {}
-        ;(otherUser as any).publishDest = async () => {}
-        await otherHost.shutdown()
-        await otherUser.shutdown()
-    }
-    T.d('cloud and custom SFTP stay separate when host or username differs')
+const testExclusiveRemoteModes = async (T: StorageTestBase) => {
+    T.d('starting testExclusiveRemoteModes')
+    const settings = await cloudSettingsWithSavedHost(T, 'sftp.example.com', 'pub')
+    const backup = new BackupManager(T.storage, settings)
+    await backup.InitKeys(TEST_SEED)
+    const bs = settings.getSettings().backupSettings
+    const dests = () => (backup as any).configuredDests().map((d: { type: string }) => d.type)
+    T.expect(dests()).to.deep.equal(['cloud'])
+    bs.remote = 'sftp'
+    T.expect(dests()).to.deep.equal(['sftp'])
+    T.expect((backup as any).configuredDests()[0].config.host).to.equal('sftp.example.com')
+    bs.localPath = 'local-copy'
+    T.expect(dests()).to.deep.equal(['sftp', 'local'])
+    bs.remote = 'disabled'
+    T.expect(dests()).to.deep.equal(['local'])
+    bs.localPath = ''
+    T.expect(dests()).to.deep.equal([])
+    await backup.shutdown()
+    T.d('only one remote can be selected and the local copy stays independent')
 }
 
 const expectLiveCiphertext = (T: StorageTestBase, files: Map<string, Buffer>, shards: Map<string, Buffer>) => {
@@ -2678,7 +2729,7 @@ const bindMemoryDestIo = (backup: BackupManager, files: Map<string, Buffer>, opt
 
 const testAliasedRemotesDoNotDropInFlightShards = async (T: StorageTestBase) => {
     T.d('starting testAliasedRemotesDoNotDropInFlightShards')
-    const backup = new BackupManager(T.storage, await cloudAndAliasSettings(T, CLOUD_SFTP_HOST))
+    const backup = new BackupManager(T.storage, await cloudSettingsWithSavedHost(T, CLOUD_SFTP_HOST))
     backup.retryBaseMs = 60_000
     await backup.InitKeys(TEST_SEED)
     const files = new Map<string, Buffer>()
@@ -2694,8 +2745,10 @@ const testAliasedRemotesDoNotDropInFlightShards = async (T: StorageTestBase) => 
     }
     bindMemoryDestIo(backup, files, { failDest: alias })
     try {
-        const shards = await (backup as any).exportTables(['user_balances']) as Map<string, Buffer>
-        T.expect(shards.size).to.equal(1)
+        await backup.AddressUpdate(0)
+        backup.ChannelBackupUpdate(null)
+        const shards = await (backup as any).exportTables(BACKUP_RESTORE_ORDER) as Map<string, Buffer>
+        T.expect(shards.size).to.equal(BACKUP_RESTORE_ORDER.length)
         const generation = newBackupGeneration()
         const unique = await (backup as any).publishRemotes([cloud, alias], generation, shards)
         T.expect(unique.anyOk).to.equal(true)
@@ -2722,7 +2775,7 @@ const testAliasedRemotesDoNotDropInFlightShards = async (T: StorageTestBase) => 
 const testHostnameCaseAliasKeepsCiphertext = async (T: StorageTestBase) => {
     T.d('starting testHostnameCaseAliasKeepsCiphertext')
     const mixedHost = CLOUD_SFTP_HOST.toUpperCase()
-    const backup = new BackupManager(T.storage, await cloudAndAliasSettings(T, mixedHost))
+    const backup = new BackupManager(T.storage, await cloudSettingsWithSavedHost(T, mixedHost))
     backup.retryBaseMs = 60_000
     await backup.InitKeys(TEST_SEED)
     const files = new Map<string, Buffer>()
@@ -2740,8 +2793,10 @@ const testHostnameCaseAliasKeepsCiphertext = async (T: StorageTestBase) => {
     try {
         T.expect((backup as any).configuredDests().map((d: { type: string }) => d.type)).to.deep.equal(['cloud'])
         T.expect((backup as any).destKey(cloud)).to.equal((backup as any).destKey(alias))
-        const shards = await (backup as any).exportTables(['user_balances']) as Map<string, Buffer>
-        T.expect(shards.size).to.equal(1)
+        await backup.AddressUpdate(0)
+        backup.ChannelBackupUpdate(null)
+        const shards = await (backup as any).exportTables(BACKUP_RESTORE_ORDER) as Map<string, Buffer>
+        T.expect(shards.size).to.equal(BACKUP_RESTORE_ORDER.length)
         const generation = newBackupGeneration()
         const unique = await (backup as any).publishRemotes([cloud, alias], generation, shards)
         T.expect(unique.anyOk).to.equal(true)
