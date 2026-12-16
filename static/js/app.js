@@ -29,7 +29,7 @@ window.wizard = function () {
         // Liquidity / Backup
         liquidityChoice: 'manual',
         seedConfirmed: false,
-        backupChoice: 'remote',
+        backupChoice: 'manual',
         backupHost: '',
         backupPort: 22,
         backupUser: '',
@@ -369,7 +369,7 @@ window.wizard = function () {
         remoteBackupPayload() {
             const custom = this.backupChoice === 'custom';
             return {
-                enabled: this.backupChoice !== 'manual',
+                enabled: custom || this.backupChoice === 'remote',
                 host: custom ? this.backupHost.trim() : '',
                 port: custom ? (Number(this.backupPort) || 22) : 22,
                 user: custom ? this.backupUser.trim() : '',

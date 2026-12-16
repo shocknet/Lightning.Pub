@@ -323,7 +323,7 @@ export type BackupSettings = {
 }
 
 export const LoadBackupSettingsFromEnv = (dbEnv: Record<string, string | undefined>, addToDb?: EnvCacher): BackupSettings => {
-    const remote = chooseEnv("BACKUP_REMOTE", dbEnv, "cloud", addToDb).trim().toLowerCase()
+    const remote = chooseEnv("BACKUP_REMOTE", dbEnv, "disabled", addToDb).trim().toLowerCase()
     if (remote !== "cloud" && remote !== "sftp" && remote !== "disabled") {
         throw new Error("BACKUP_REMOTE must be cloud, sftp, or disabled")
     }

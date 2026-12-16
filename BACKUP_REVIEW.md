@@ -4,9 +4,9 @@ Branch `fix/wizard-backup-recovery` starts at `v0.5.1` (`257b95d0`). Review with
 
 ## Remote destination change
 
-`BACKUP_REMOTE` is the only remote selector. An explicit environment value overwrites the saved setting. With neither present, Pub selects `cloud`. The wizard and dashboard keep their existing RPC shapes. Local copies can accompany any mode.
+`BACKUP_REMOTE` is the only remote selector. An explicit environment value overwrites the saved setting. With neither present, Pub selects `disabled`. Existing installer nodes will not contact the managed service for uploads by default. The wizard and dashboard keep their existing RPC shapes. Local copies can accompany any mode.
 
-**Upgrade impact** — Operators using custom or manual backups must set `sftp` or `disabled` before startup or restore if they have no saved `BACKUP_REMOTE`. Legacy flags are ignored. Confirm this change is in the release notes before tagging.
+**Upgrade impact** — Operators relying on legacy remote backups must set `BACKUP_REMOTE=cloud` or `BACKUP_REMOTE=sftp` before startup or restore to continue uploads. Legacy flags are ignored. Confirm this change is in the release notes before tagging.
 
 ## What failed
 
@@ -24,6 +24,7 @@ On an empty destination, a failed startup address lookup left Pub with no `index
 
 ## Review boundaries
 
+- Managed access policy belongs in PubFTPService. A rejected SFTP login triggers a provisioning request with the seed-derived public key. Check eligibility during provisioning and enforce it for existing accounts too. Preserve recovery access if a subscription ends.
 - A saved setting does not establish that the first upload succeeded. Destination health, last success, and dashboard reporting over Nostr remain separate work.
 - The manifest check covers required entries. It does not re-download and decrypt unchanged files on every update. An external deletion of a named file can still break recovery.
 - A missing initial LND snapshot delays all new backup data. Watch for repeated retry logs. The previous snapshot may be stale.
@@ -38,7 +39,7 @@ For an appliance smoke test, use disposable wallets and a separate backup direct
 
 1. Fail the first address lookup, then let it recover without creating an address. Check that the previous manifest remains unchanged, a configured swap flush fails during the outage, and the retry produces a readable backup.
 2. Interrupt the backup stream, change channel state, and reconnect without another channel event. Verify that the next backup contains the new channel state.
-3. Set `BACKUP_REMOTE=disabled` in the environment. Selecting managed backup should show an error. Keeping manual backup should work.
+3. Set `BACKUP_REMOTE=disabled` in the environment. Selecting managed backup should show an error. Keeping **No remote backup** should work.
 4. Complete a restore, use Back, and verify empty secret fields. Pair the admin wallet, acknowledge the offline copy, then reload. Check that another app still gets its own reminder.
 
 The automated checks used a simulated LND stream and local SFTP servers. Mobile-width Chrome checks with mocked wizard responses passed for Back navigation, rejected backup settings, and acknowledgement persistence after reload. A live appliance restore and managed-service upload still need integration coverage.

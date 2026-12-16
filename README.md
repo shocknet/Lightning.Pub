@@ -328,15 +328,15 @@ The command saves a private SQLite backup, replaces the application key pair in 
 
 ### Backups
 
-Pub encrypts user balances and channel recovery data on the node using keys derived from the LND seed. **Managed backups are the default** when Pub has the seed and there is no saved or environment selection.
+Pub encrypts user balances and channel recovery data on the node using keys derived from the LND seed. **Remote backups are off by default.** Select a destination in the wizard or set `BACKUP_REMOTE`.
 
-**Before upgrading**, set `BACKUP_REMOTE=sftp` for your own server or `BACKUP_REMOTE=disabled` for no remote uploads. Pub ignores the old `BACKUP_CLOUD_ENABLED` and `BACKUP_SFTP_ENABLED` flags. Specifying a host or local folder alone leaves the default in effect.
+**To keep remote backups running after upgrading**, set `BACKUP_REMOTE=cloud` for managed backups or `BACKUP_REMOTE=sftp` for your own server before restarting. Pub ignores the old `BACKUP_CLOUD_ENABLED` and `BACKUP_SFTP_ENABLED` flags. Specifying a host or local folder alone leaves the default in effect.
 
 | `BACKUP_REMOTE` | Destination |
 |---|---|
 | `cloud` | Managed service at `backup.lightning.pub`. Pub derives the login key from the seed. |
 | `sftp` | Your own server. Set `BACKUP_SFTP_HOST` and keep a verified host-key fingerprint for recovery. |
-| `disabled` | No remote uploads. Set `BACKUP_LOCAL_PATH` for a local copy. |
+| `disabled` | No remote uploads (default). Set `BACKUP_LOCAL_PATH` for a local copy. |
 
 For example, to use your own server and keep an additional local copy, configure the following settings.
 

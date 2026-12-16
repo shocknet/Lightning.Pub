@@ -15,9 +15,9 @@ This is not a full copy of your node. Payment history is not included, and recov
 
 ## Before upgrading or restoring an older backup
 
-**Managed backups are the default.** Pub reads only `BACKUP_REMOTE` for the remote destination. The former `BACKUP_CLOUD_ENABLED` and `BACKUP_SFTP_ENABLED` flags are ignored, including values saved in SQLite or an older backup. No automatic conversion runs.
+**Remote backups are off by default.** Pub reads only `BACKUP_REMOTE` for the remote destination. The former `BACKUP_CLOUD_ENABLED` and `BACKUP_SFTP_ENABLED` flags are ignored, including values saved in SQLite or an older backup. No automatic conversion runs.
 
-If you want to avoid uploads to the managed service, set `BACKUP_REMOTE=sftp` with your own host or `BACKUP_REMOTE=disabled` **before the first start or restore**. A local folder or SFTP credentials alone do not select a remote mode. The managed service can see connection timing, filenames and sizes even though the contents are encrypted.
+To continue existing remote backups without interruption, set `BACKUP_REMOTE=cloud` for managed uploads or `BACKUP_REMOTE=sftp` for your own server **before the first start or restore**. A local folder or SFTP credentials alone do not select a remote mode. The managed service can see connection timing, filenames and sizes even though the contents are encrypted.
 
 ## Enable Backups
 
@@ -25,7 +25,7 @@ In the setup wizard, choose a backup option and finish setup:
 
 | Option | What You Need |
 |---|---|
-| Managed backup | Your node's recovery phrase. Pub handles the server account automatically. |
+| Managed backup | Your node's recovery phrase. Pub requests access using a login key derived from that phrase. Saving this choice does not confirm a successful upload. |
 | Your own SFTP server | A server address, SSH port, and writable SFTP account. Keep its login details if you supply your own username or password. |
 | No remote backup | Any configured local backup folder stays active. Keep a copy on another device in case this disk fails. |
 
@@ -76,9 +76,9 @@ If you configure Pub without the wizard, these are the available settings:
 
 | Setting | Purpose |
 |---|---|
-| `BACKUP_REMOTE=cloud` | Use managed backups (default). |
+| `BACKUP_REMOTE=cloud` | Opt in to managed backups. |
 | `BACKUP_REMOTE=sftp` | Use your own SFTP server. A host is required. |
-| `BACKUP_REMOTE=disabled` | Disable remote uploads. Local copies remain independent. |
+| `BACKUP_REMOTE=disabled` | Disable remote uploads (default). Local copies remain independent. |
 | `BACKUP_SFTP_HOST` | Your SFTP server address. |
 | `BACKUP_SFTP_PORT` | SSH port; defaults to `22`. |
 | `BACKUP_SFTP_USER` / `BACKUP_SFTP_PASS` | Your login, if not using the phrase-derived values. |

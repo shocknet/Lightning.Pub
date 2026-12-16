@@ -22,7 +22,11 @@ export default async (T: StorageTestBase) => {
     const saved = REMOTE_BACKUP_SETTINGS.map(({ env }) => [env, process.env[env]] as const)
     try {
         for (const [key] of saved) delete process.env[key]
-        assert.equal(LoadBackupSettingsFromEnv({}).remote, 'cloud')
+        assert.equal(LoadBackupSettingsFromEnv({}).remote, 'disabled')
+        assert.equal(LoadBackupSettingsFromEnv({
+            BACKUP_CLOUD_ENABLED: 'true', BACKUP_SFTP_ENABLED: 'true', BACKUP_SFTP_HOST: 'backup.example.org',
+        }).remote, 'disabled')
+        assert.equal(LoadBackupSettingsFromEnv({ BACKUP_REMOTE: 'cloud' }).remote, 'cloud')
         assert.equal(LoadBackupSettingsFromEnv({ BACKUP_REMOTE: 'disabled' }).remote, 'disabled')
         assert.throws(() => LoadBackupSettingsFromEnv({ BACKUP_REMOTE: 'other' }), /BACKUP_REMOTE/)
         assert.throws(() => LoadBackupSettingsFromEnv({ BACKUP_REMOTE: 'sftp' }), /BACKUP_SFTP_HOST/)
@@ -31,6 +35,7 @@ export default async (T: StorageTestBase) => {
         }), /BACKUP_SFTP_PORT/)
 
         const reload = async () => (await new SettingsManager(T.storage).InitSettings()).backupSettings
+        assert.equal((await reload()).remote, 'disabled')
         process.env.BACKUP_REMOTE = 'sftp'
         process.env.BACKUP_SFTP_HOST = 'backup.example.org'
         assert.equal((await reload()).remote, 'sftp')
@@ -40,6 +45,8 @@ export default async (T: StorageTestBase) => {
         assert.equal(savedSftp.remote, 'sftp')
         assert.equal(savedSftp.sftpHost, 'backup.example.org')
         process.env.BACKUP_REMOTE = 'cloud'
+        assert.equal((await reload()).remote, 'cloud')
+        delete process.env.BACKUP_REMOTE
         assert.equal((await reload()).remote, 'cloud')
         process.env.BACKUP_REMOTE = 'disabled'
         assert.equal((await reload()).remote, 'disabled')
@@ -106,6 +113,7 @@ export default async (T: StorageTestBase) => {
         window, localStorage: { setItem: savedFlags.set.bind(savedFlags) }, fetch: async () => ({ json: async () => ({ success: true }) }),
     })
     wizard.serviceState = { first_run: true, has_seed: true }
+    assert.equal(wizard.remoteBackupPayload().enabled, false)
     wizard.loadRemoteBackup({ ...remote, enabled: false })
     assert.equal(wizard.backupChoice, 'manual')
     wizard.loadRemoteBackup({ ...remote, host: 'backup.example.org' })
