@@ -3,9 +3,10 @@ const INVITE_LINK_BASE = 'https://my.shockwallet.app/#/sources?addSource=';
 
 function isMissingBackupError(msg) {
     const s = (msg || '').toLowerCase();
-    return s.includes('manifest.json') && (s.includes('no backup found')
-        || s.includes('no backup file')
-        || s.includes('not found or path is not a readable directory'));
+    // Local shard errors also mention manifest.json in the directory instructions.
+    return s.includes('(missing manifest.json)')
+        || s.includes('no backup file manifest.json on the sftp server')
+        || s.includes('manifest.json not found or path is not a readable directory');
 }
 
 window.wizard = function () {
@@ -648,8 +649,8 @@ window.wizard = function () {
                     }
                     // A committed restore that then failed is still resumable. Stay on
                     // this step with the real error instead of "No Backup Found".
-                    // Auth/validation failures also stay here; only a missing backup
-                    // file goes to the dedicated "No Backup Found" step.
+                    // Auth/validation failures also stay here; only a missing
+                    // manifest goes to the dedicated "No Backup Found" step.
                     if (!this.serviceState?.has_ongoing_recovery && isMissingBackupError(reason)) {
                         this.goTo('restore-nobackup');
                     }

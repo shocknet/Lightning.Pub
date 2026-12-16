@@ -328,7 +328,9 @@ export const LoadBackupSettingsFromEnv = (dbEnv: Record<string, string | undefin
         throw new Error("BACKUP_REMOTE must be cloud, sftp, or disabled")
     }
     const sftpHost = chooseEnv("BACKUP_SFTP_HOST", dbEnv, "", addToDb).trim()
-    const sftpPort = Number(chooseEnv("BACKUP_SFTP_PORT", dbEnv, "22", addToDb))
+    const sftpPort = remote === "sftp"
+        ? Number(chooseEnv("BACKUP_SFTP_PORT", dbEnv, "22", addToDb))
+        : chooseEnvInt("BACKUP_SFTP_PORT", dbEnv, 22, addToDb)
     if (remote === "sftp") {
         if (!sftpHost || /\s/.test(sftpHost)) throw new Error("BACKUP_REMOTE=sftp requires BACKUP_SFTP_HOST without spaces")
         if (!Number.isSafeInteger(sftpPort) || sftpPort < 1 || sftpPort > 65535) {
