@@ -4,7 +4,6 @@
   "description": "A Nostr based account system and management platform for nodes on Bitcoin's Lightning Network",
   "main": "index.js",
   "scripts": {
-    "postinstall": "node scripts/install-sqlite.js",
     "clean": "node scripts/remove-paths.js build",
     "ts_version": "tsc --version",
     "build": "npm run clean && npm run ts_version && tsc",
@@ -99,6 +98,6 @@
     "wrtc": "^0.4.7"
   },
   "allowScripts": {
-    "better-sqlite3": false
+    "better-sqlite3@12.8.0": true
   }
 }

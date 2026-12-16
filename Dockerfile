@@ -4,7 +4,6 @@ WORKDIR /app
 
 COPY package*.json /app
 
-COPY scripts/install-sqlite.js scripts/sqlite-sha256.json /app/scripts/
 RUN npm i
 
 COPY . /app
