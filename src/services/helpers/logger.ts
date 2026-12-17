@@ -1,6 +1,7 @@
 import fs from 'fs'
 export const DEBUG = Symbol("DEBUG")
 export const ERROR = Symbol("ERROR")
+export const WARN = Symbol("WARN")
 export const INFO = Symbol("INFO")
 type LoggerParams = { appName?: string, userId?: string, component?: string }
 export type PubLogger = (...message: (string | number | object | symbol)[]) => void
@@ -10,8 +11,8 @@ const logLevel = process.env.LOG_LEVEL || "INFO"
 try {
     fs.mkdirSync(logsDir)
 } catch { }
-if (logLevel !== "DEBUG" && logLevel !== "INFO" && logLevel !== "ERROR") {
-    throw new Error("Invalid log level " + logLevel + " must be one of (DEBUG, INFO, ERROR)")
+if (logLevel !== "DEBUG" && logLevel !== "INFO" && logLevel !== "WARN" && logLevel !== "ERROR") {
+    throw new Error("Invalid log level " + logLevel + " must be one of (DEBUG, INFO, WARN, ERROR)")
 }
 const z = (n: number) => n < 10 ? `0${n}` : `${n}`
 const sanitizeFileName = (fileName: string): string => {
@@ -124,10 +125,16 @@ export const getLogger = (params: LoggerParams): PubLogger => {
                 message[0] = "DEBUG"
                 break;
             case INFO:
-                if (logLevel === "ERROR") {
+                if (logLevel === "ERROR" || logLevel === "WARN") {
                     return
                 }
                 message[0] = "INFO"
+                break;
+            case WARN:
+                if (logLevel === "ERROR") {
+                    return
+                }
+                message[0] = "WARN"
                 break;
             case ERROR:
                 message[0] = "ERROR"
@@ -158,6 +165,16 @@ export const getLogger = (params: LoggerParams): PubLogger => {
         console.log(final)
         writers.forEach(w => w(final))
     }
+}
+
+const isBenignTransportError = (err: unknown): boolean => {
+    const msg = typeof err === 'string' ? err : (err instanceof Error ? err.message : '')
+    return msg.trim().toLowerCase() === 'invoice not found'
+}
+
+export const logTransportError = (log: PubLogger, err: unknown) => {
+    const msg = err instanceof Error ? err.message : err
+    log(isBenignTransportError(err) ? WARN : ERROR, msg as string | object)
 }
 let disabledApps: string[] = []
 let disabledComponents: string[] = []
