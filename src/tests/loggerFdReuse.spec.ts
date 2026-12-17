@@ -1,5 +1,5 @@
 import fs from 'fs'
-import { cachedLogWriterCount, getLogger, MAX_CACHED_LOG_STREAMS } from '../services/helpers/logger.js'
+import { cachedLogWriterCount, ERROR, getLogger, logTransportError, MAX_CACHED_LOG_STREAMS, WARN } from '../services/helpers/logger.js'
 import { StorageTestBase } from './testBase.js'
 
 export const ignore = false
@@ -10,6 +10,7 @@ export default async (T: StorageTestBase) => {
     testSameFileDoesNotLeakFds(T)
     await testUserIdStillGetsALogFile(T)
     testDistinctFilesStayBounded(T)
+    await testLogTransportErrorWarnsOnInvoiceNotFound(T)
 }
 
 const logsDir = process.env.LOGS_DIR || "logs"
@@ -75,4 +76,23 @@ const testDistinctFilesStayBounded = (T: StorageTestBase) => {
     })
     T.expect(missing.length).to.equal(0)
     T.d(`wrote ${total} user logs, missing ${missing.length}, peak leaked ${peak - before} FDs`)
+}
+
+const testLogTransportErrorWarnsOnInvoiceNotFound = async (T: StorageTestBase) => {
+    T.d("starting testLogTransportErrorWarnsOnInvoiceNotFound")
+    const calls: (string | number | object | symbol)[][] = []
+    const stubLog = (...args: (string | number | object | symbol)[]) => { calls.push(args) }
+    logTransportError(stubLog, "invoice not found")
+    logTransportError(stubLog, new Error("Invoice Not Found"))
+    logTransportError(stubLog, "database locked")
+    T.expect(calls[0]).to.deep.equal([WARN, "invoice not found"])
+    T.expect(calls[1]).to.deep.equal([WARN, "Invoice Not Found"])
+    T.expect(calls[2]).to.deep.equal([ERROR, "database locked"])
+
+    const component = `transport-warn-${Date.now()}`
+    logTransportError(getLogger({ component }), "invoice not found")
+    const logPath = `${logsDir}/components/${component}_${todayStamp()}.log`
+    await waitForLine(logPath, ">> WARN invoice not found")
+    T.expect(fs.readFileSync(logPath, "utf8")).to.not.include(">> ERROR invoice not found")
+    T.d("invoice not found logs as WARN instead of ERROR")
 }
