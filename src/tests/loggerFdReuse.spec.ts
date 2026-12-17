@@ -1,5 +1,6 @@
 import fs from 'fs'
 import { cachedLogWriterCount, ERROR, getLogger, logTransportError, MAX_CACHED_LOG_STREAMS, WARN } from '../services/helpers/logger.js'
+import { isExpectedNotFoundMetric } from '../services/metrics/index.js'
 import { StorageTestBase } from './testBase.js'
 
 export const ignore = false
@@ -94,5 +95,8 @@ const testLogTransportErrorWarnsOnInvoiceNotFound = async (T: StorageTestBase) =
     const logPath = `${logsDir}/components/${component}_${todayStamp()}.log`
     await waitForLine(logPath, ">> WARN invoice not found")
     T.expect(fs.readFileSync(logPath, "utf8")).to.not.include(">> ERROR invoice not found")
-    T.d("invoice not found logs as WARN instead of ERROR")
+    T.expect(isExpectedNotFoundMetric({ rpcName: "GetPaymentState", error: "invoice not found" })).to.equal(true)
+    T.expect(isExpectedNotFoundMetric({ rpcName: "GetPaymentState", error: "database locked" })).to.equal(false)
+    T.expect(isExpectedNotFoundMetric({ rpcName: "PayInvoice", error: "invoice not found" })).to.equal(false)
+    T.d("invoice not found logs as WARN instead of ERROR and does not count as an RPC metric failure")
 }
