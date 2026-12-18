@@ -1109,6 +1109,7 @@ type UserInfo struct {
 	Balance               int64  `json:"balance"`
 	Bridge_url            string `json:"bridge_url"`
 	Callback_url          string `json:"callback_url"`
+	Can_receive_lightning bool   `json:"can_receive_lightning"`
 	Max_withdrawable      int64  `json:"max_withdrawable"`
 	Ndebit                string `json:"ndebit"`
 	Network_max_fee_bps   int64  `json:"network_max_fee_bps"`

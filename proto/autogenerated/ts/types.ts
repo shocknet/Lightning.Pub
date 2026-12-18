@@ -6512,6 +6512,7 @@ export type UserInfo = {
     balance: number
     bridge_url: string
     callback_url: string
+    can_receive_lightning?: boolean
     max_withdrawable: number
     ndebit: string
     network_max_fee_bps: number
@@ -6523,12 +6524,14 @@ export type UserInfo = {
     userId: string
     user_identifier: string
 }
-export const UserInfoOptionalFields: [] = []
+export type UserInfoOptionalField = 'can_receive_lightning'
+export const UserInfoOptionalFields: UserInfoOptionalField[] = ['can_receive_lightning']
 export type UserInfoOptions = OptionsBaseMessage & {
-    checkOptionalsAreSet?: []
+    checkOptionalsAreSet?: UserInfoOptionalField[]
     balance_CustomCheck?: (v: number) => boolean
     bridge_url_CustomCheck?: (v: string) => boolean
     callback_url_CustomCheck?: (v: string) => boolean
+    can_receive_lightning_CustomCheck?: (v?: boolean) => boolean
     max_withdrawable_CustomCheck?: (v: number) => boolean
     ndebit_CustomCheck?: (v: string) => boolean
     network_max_fee_bps_CustomCheck?: (v: number) => boolean
@@ -6552,6 +6555,9 @@ export const UserInfoValidate = (o?: UserInfo, opts: UserInfoOptions = {}, path:
 
     if (typeof o.callback_url !== 'string') return new Error(`${path}.callback_url: is not a string`)
     if (opts.callback_url_CustomCheck && !opts.callback_url_CustomCheck(o.callback_url)) return new Error(`${path}.callback_url: custom check failed`)
+
+    if ((o.can_receive_lightning || opts.allOptionalsAreSet || opts.checkOptionalsAreSet?.includes('can_receive_lightning')) && typeof o.can_receive_lightning !== 'boolean') return new Error(`${path}.can_receive_lightning: is not a boolean`)
+    if (opts.can_receive_lightning_CustomCheck && !opts.can_receive_lightning_CustomCheck(o.can_receive_lightning)) return new Error(`${path}.can_receive_lightning: custom check failed`)
 
     if (typeof o.max_withdrawable !== 'number') return new Error(`${path}.max_withdrawable: is not a number`)
     if (opts.max_withdrawable_CustomCheck && !opts.max_withdrawable_CustomCheck(o.max_withdrawable)) return new Error(`${path}.max_withdrawable: custom check failed`)

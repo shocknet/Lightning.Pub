@@ -203,7 +203,6 @@ export type LiquiditySettings = {
     disableLiquidityProvider: boolean // hot setting
     providerRelayUrl: string
 }
-const DEFAULT_PROVIDER_NPROFILE = "nprofile1qyd8wumn8ghj7um5wfn8y7fwwd5x7cmt9ehx2arhdaexkqpqtdthkra4gxe6t4ts9v5cmcqyr38nythcaf2tx3jtru3therj2euq0q85v2"
 
 export type LiquiditySettingsOptions = {
     trackedPubProviders?: string[]
@@ -237,15 +236,20 @@ export const LoadLiquiditySettingsFromEnv = (
     const explicitEnv = process.env.PROVIDER_NPROFILE?.trim()
     const savedProfile = dbEnv.PROVIDER_NPROFILE?.trim()
     const trackedDeprecatedPub = opts?.trackedPubProviders?.find(pub => deprecatedPubkeys.has(pub))
+    const configuredNprofile = explicitEnv || savedProfile || opts?.defaultProviderNprofile
 
     const resolved = (!explicitEnv && !savedProfile && trackedDeprecatedPub)
         ? resolveDeprecatedTrackedProvider(trackedDeprecatedPub, migrations, dbEnv, addToDb)
-        : resolveConfiguredProvider(
-            explicitEnv || savedProfile || opts?.defaultProviderNprofile || DEFAULT_PROVIDER_NPROFILE,
-            { explicitEnv, savedProfile, deprecatedPubkeys, migrations, dbEnv, addToDb },
-        )
+        : configuredNprofile
+            ? resolveConfiguredProvider(
+                configuredNprofile,
+                { explicitEnv, savedProfile, deprecatedPubkeys, migrations, dbEnv, addToDb },
+            )
+            : { liquidityProviderPub: "", providerRelayUrl: "" }
 
-    const disableLiquidityProvider = chooseEnvBool("DISABLE_LIQUIDITY_PROVIDER", dbEnv, false, addToDb) || resolved.liquidityProviderPub === "null"
+    const disableLiquidityProvider = chooseEnvBool("DISABLE_LIQUIDITY_PROVIDER", dbEnv, false, addToDb)
+        || !resolved.liquidityProviderPub
+        || resolved.liquidityProviderPub === "null"
     const useOnlyLiquidityProvider = chooseEnvBool("USE_ONLY_LIQUIDITY_PROVIDER", dbEnv, false, addToDb)
 
     return {

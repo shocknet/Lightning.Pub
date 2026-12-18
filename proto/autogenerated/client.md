@@ -2280,6 +2280,7 @@ The nostr server will send back a message response, and inside the body there wi
   - __balance__: _number_
   - __bridge_url__: _string_
   - __callback_url__: _string_
+  - __can_receive_lightning__: _boolean_ *this field is optional
   - __max_withdrawable__: _number_
   - __ndebit__: _string_
   - __network_max_fee_bps__: _number_

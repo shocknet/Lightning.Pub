@@ -123,6 +123,12 @@ export default class {
         }
         const nostrSettings = this.settings.getSettings().nostrRelaySettings
         const { max, serviceFeeFloor, serviceFeeBps } = this.applicationManager.paymentManager.GetMaxPayableInvoice(user.balance_sats)
+        let canReceiveLightning: boolean | undefined
+        try {
+            canReceiveLightning = await this.applicationManager.paymentManager.liquidityManager.canReceiveLightning()
+        } catch {
+            canReceiveLightning = undefined
+        }
         return {
             userId: ctx.user_id,
             balance: user.balance_sats,
@@ -134,7 +140,8 @@ export default class {
             ...encodeDefaultClinkPointers(app.nostr_public_key!, nostrSettings.relays[0], appUser.identifier),
             callback_url: appUser.callback_url,
             bridge_url: this.settings.getSettings().serviceSettings.bridgeUrl,
-            topic_id: appUser.topic_id
+            topic_id: appUser.topic_id,
+            ...(canReceiveLightning !== undefined ? { can_receive_lightning: canReceiveLightning } : {}),
         }
     }
 

@@ -830,6 +830,7 @@ message UserInfo{
     string bridge_url = 11;
     string nmanage = 12;
     string topic_id = 13;
+    optional bool can_receive_lightning = 14;
 }
 
 

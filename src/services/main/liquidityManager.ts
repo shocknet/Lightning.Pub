@@ -61,6 +61,17 @@ export class LiquidityManager {
         }
     }
 
+    canReceiveLightning = async (): Promise<boolean> => {
+        if (this.settings.getSettings().liquiditySettings.useOnlyLiquidityProvider) {
+            return this.liquidityProvider.IsReady()
+        }
+        if (!this.rugPullTracker.HasProviderRugPulled() && this.liquidityProvider.IsReady()) {
+            return true
+        }
+        const { remote } = await this.lnd.ChannelBalance()
+        return remote > 0
+    }
+
     beforeInvoiceCreation = async (amount: number): Promise<'lnd' | 'provider'> => {
         const providerReady = this.liquidityProvider.IsReady()
         if (this.settings.getSettings().liquiditySettings.useOnlyLiquidityProvider) {
@@ -70,19 +81,24 @@ export class LiquidityManager {
             return 'provider'
         }
 
+        const { remote } = await this.lnd.ChannelBalance()
         if (this.rugPullTracker.HasProviderRugPulled()) {
+            if (remote <= 0) {
+                throw new Error("no inbound lightning liquidity available")
+            }
             return 'lnd'
         }
 
-        const { remote } = await this.lnd.ChannelBalance()
         if (remote > amount) {
             return 'lnd'
         }
-        const providerCanHandle = this.liquidityProvider.IsReady()
-        if (!providerCanHandle) {
-            return 'lnd'
+        if (providerReady) {
+            return 'provider'
         }
-        return 'provider'
+        if (remote <= 0) {
+            throw new Error("no inbound lightning liquidity available")
+        }
+        return 'lnd'
     }
 
     beforeOutInvoicePayment = async (amount: number, localServiceFee: number): Promise<'lnd' | 'provider'> => {
