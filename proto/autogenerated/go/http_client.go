@@ -155,6 +155,7 @@ type Client struct {
 	SetMockAppBalance              func(req SetMockAppBalanceRequest) error
 	SetMockAppUserBalance          func(req SetMockAppUserBalanceRequest) error
 	SetMockInvoiceAsPaid           func(req SetMockInvoiceAsPaidRequest) error
+	SetUserInvited                 func(req SetUserInvitedRequest) error
 	SubToWebRtcCandidates          func() (*WebRtcCandidate, error)
 	SubmitWebRtcMessage            func(req WebRtcMessage) (*WebRtcAnswer, error)
 	UpdateAdminNodeSettings        func(req UpdateAdminNodeSettingsRequest) (*AdminNodeSettings, error)
@@ -2729,6 +2730,30 @@ func NewClient(params ClientParams) *Client {
 				return err
 			}
 			finalRoute := "/api/lnd/mock/invoice/paid"
+			body, err := json.Marshal(req)
+			if err != nil {
+				return err
+			}
+			resBody, err := doPostRequest(params.BaseURL+finalRoute, body, auth)
+			if err != nil {
+				return err
+			}
+			result := ResultError{}
+			err = json.Unmarshal(resBody, &result)
+			if err != nil {
+				return err
+			}
+			if result.Status == "ERROR" {
+				return fmt.Errorf(result.Reason)
+			}
+			return nil
+		},
+		SetUserInvited: func(req SetUserInvitedRequest) error {
+			auth, err := params.RetrieveAdminAuth()
+			if err != nil {
+				return err
+			}
+			finalRoute := "/api/admin/user/invited"
 			body, err := json.Marshal(req)
 			if err != nil {
 				return err

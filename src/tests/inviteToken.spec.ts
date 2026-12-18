@@ -126,6 +126,13 @@ export default async (T: StorageTestBase) => {
             const secondInvite = await addInvite(h)
             await expectThrowsAsync(consume(h, secondInvite.inviteToken, nostrPub(6)), 'This key is already linked')
             T.expect(await tokenUsed(h, secondInvite.inviteToken)).to.equal(false)
+
+            // Admin SetUserInvited toggles invited directly without a token.
+            const updatedCount = await apps.SetUserInvited(afterUnlock!.user.user_id, false)
+            T.expect(updatedCount).to.equal(1)
+            T.expect((await apps.FindNostrAppUser(nostrPub(6)))?.invited).to.equal(false)
+            await apps.SetUserInvited(afterUnlock!.user.user_id, true)
+            T.expect((await apps.FindNostrAppUser(nostrPub(6)))?.invited).to.equal(true)
         } finally {
             if (prevRequireInvite === undefined) delete process.env.REQUIRE_INVITE_TO_RECEIVE
             else process.env.REQUIRE_INVITE_TO_RECEIVE = prevRequireInvite

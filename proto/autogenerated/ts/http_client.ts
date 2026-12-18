@@ -1417,6 +1417,17 @@ export default (params: ClientParams) => ({
         }
         return { status: 'ERROR', reason: 'invalid response' }
     },
+    SetUserInvited: async (request: Types.SetUserInvitedRequest): Promise<ResultError | ({ status: 'OK' })> => {
+        let finalRoute = '/api/admin/user/invited'
+        const auth = await params.retrieveAdminAuth()
+        if (auth === null) throw new Error('retrieveAdminAuth() returned null')
+        const { data } = await axios.post(params.baseUrl + finalRoute, request, { headers: { 'authorization': auth }})
+        if (data.status === 'ERROR' && typeof data.reason === 'string') return data
+        if (data.status === 'OK') { 
+            return data
+        }
+        return { status: 'ERROR', reason: 'invalid response' }
+    },
     SubToWebRtcCandidates: async (cb: (v:ResultError | ({ status: 'OK' }& Types.WebRtcCandidate)) => void, abort?: AbortSignal, ws?: { onOpen?: () => void, onClose?: () => void }): Promise<{ close: () => void }> => { 
         let finalRoute = '/api/upgrade/wrtc/candidates'
         const auth = await params.retrieveMetricsAuth()

@@ -221,6 +221,9 @@ export default (mainHandler: Main): Types.ServerMethods => {
         GetUsersAdminInfo: async ({ ctx, req }) => {
             return mainHandler.appUserManager.GetUsersAdminInfo(req)
         },
+        SetUserInvited: async ({ req }) => {
+            await mainHandler.appUserManager.SetUserInvited(req)
+        },
         AdminSendUserToUser: async ({ req }) => {
             const err = Types.AdminSendUserToUserRequestValidate(req, {
                 from_user_id_CustomCheck: id => id !== '',

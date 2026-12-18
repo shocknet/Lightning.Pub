@@ -410,6 +410,11 @@ The nostr server will send back a message response, and inside the body there wi
   - input: [DebitResponse](#DebitResponse)
   - This methods has an __empty__ __response__ body
 
+- SetUserInvited
+  - auth type: __Admin__
+  - input: [SetUserInvitedRequest](#SetUserInvitedRequest)
+  - This methods has an __empty__ __response__ body
+
 - SubToWebRtcCandidates
   - auth type: __Metrics__
   - This methods has an __empty__ __request__ body
@@ -1218,6 +1223,13 @@ The nostr server will send back a message response, and inside the body there wi
   - input: [SetMockInvoiceAsPaidRequest](#SetMockInvoiceAsPaidRequest)
   - This methods has an __empty__ __response__ body
 
+- SetUserInvited
+  - auth type: __Admin__
+  - http method: __post__
+  - http route: __/api/admin/user/invited__
+  - input: [SetUserInvitedRequest](#SetUserInvitedRequest)
+  - This methods has an __empty__ __response__ body
+
 - SubToWebRtcCandidates
   - auth type: __Metrics__
   - http method: __post__
@@ -1404,6 +1416,7 @@ The nostr server will send back a message response, and inside the body there wi
   - __app_user_id__: _string_
   - __has_callback_url__: _boolean_
   - __has_topic_id__: _boolean_
+  - __invited__: _boolean_ *this field is optional
   - __npub__: _string_
 
 ### Application
@@ -2152,6 +2165,10 @@ The nostr server will send back a message response, and inside the body there wi
 ### SetMockInvoiceAsPaidRequest
   - __amount__: _number_
   - __invoice__: _string_
+
+### SetUserInvitedRequest
+  - __invited__: _boolean_
+  - __user_id__: _string_
 
 ### SingleMetricReq
   - __app_id__: _string_

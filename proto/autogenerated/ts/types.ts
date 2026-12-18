@@ -23,8 +23,8 @@ export type RequestContext = {
 export type AdminContext = {
     admin_id: string
 }
-export type AdminMethodInputs = AddApp_Input | AddPeer_Input | AdminSendCoins_Input | AdminSendUserToUser_Input | AuthApp_Input | BanUser_Input | BumpTx_Input | CloseChannel_Input | CreateOneTimeInviteLink_Input | GetAdminInvoiceSwapQuotes_Input | GetAdminNodeSettings_Input | GetAdminOnchainConfSettings_Input | GetAdminTransactionSwapQuotes_Input | GetAssetsAndLiabilities_Input | GetAssetsAndLiabilitiesV2_Input | GetInviteLinkState_Input | GetSeed_Input | GetUserOperationsFromAdmin_Input | GetUsersAdminInfo_Input | ListAdminInvoiceSwaps_Input | ListAdminTxSwaps_Input | ListChannels_Input | ListPeers_Input | ListUtxos_Input | LndGetInfo_Input | OpenChannel_Input | PayAdminInvoiceSwap_Input | PayAdminTransactionSwap_Input | RefundAdminInvoiceSwap_Input | UpdateAdminNodeSettings_Input | UpdateAdminOnchainConfSettings_Input | UpdateChannelPolicy_Input
-export type AdminMethodOutputs = AddApp_Output | AddPeer_Output | AdminSendCoins_Output | AdminSendUserToUser_Output | AuthApp_Output | BanUser_Output | BumpTx_Output | CloseChannel_Output | CreateOneTimeInviteLink_Output | GetAdminInvoiceSwapQuotes_Output | GetAdminNodeSettings_Output | GetAdminOnchainConfSettings_Output | GetAdminTransactionSwapQuotes_Output | GetAssetsAndLiabilities_Output | GetAssetsAndLiabilitiesV2_Output | GetInviteLinkState_Output | GetSeed_Output | GetUserOperationsFromAdmin_Output | GetUsersAdminInfo_Output | ListAdminInvoiceSwaps_Output | ListAdminTxSwaps_Output | ListChannels_Output | ListPeers_Output | ListUtxos_Output | LndGetInfo_Output | OpenChannel_Output | PayAdminInvoiceSwap_Output | PayAdminTransactionSwap_Output | RefundAdminInvoiceSwap_Output | UpdateAdminNodeSettings_Output | UpdateAdminOnchainConfSettings_Output | UpdateChannelPolicy_Output
+export type AdminMethodInputs = AddApp_Input | AddPeer_Input | AdminSendCoins_Input | AdminSendUserToUser_Input | AuthApp_Input | BanUser_Input | BumpTx_Input | CloseChannel_Input | CreateOneTimeInviteLink_Input | GetAdminInvoiceSwapQuotes_Input | GetAdminNodeSettings_Input | GetAdminOnchainConfSettings_Input | GetAdminTransactionSwapQuotes_Input | GetAssetsAndLiabilities_Input | GetAssetsAndLiabilitiesV2_Input | GetInviteLinkState_Input | GetSeed_Input | GetUserOperationsFromAdmin_Input | GetUsersAdminInfo_Input | ListAdminInvoiceSwaps_Input | ListAdminTxSwaps_Input | ListChannels_Input | ListPeers_Input | ListUtxos_Input | LndGetInfo_Input | OpenChannel_Input | PayAdminInvoiceSwap_Input | PayAdminTransactionSwap_Input | RefundAdminInvoiceSwap_Input | SetUserInvited_Input | UpdateAdminNodeSettings_Input | UpdateAdminOnchainConfSettings_Input | UpdateChannelPolicy_Input
+export type AdminMethodOutputs = AddApp_Output | AddPeer_Output | AdminSendCoins_Output | AdminSendUserToUser_Output | AuthApp_Output | BanUser_Output | BumpTx_Output | CloseChannel_Output | CreateOneTimeInviteLink_Output | GetAdminInvoiceSwapQuotes_Output | GetAdminNodeSettings_Output | GetAdminOnchainConfSettings_Output | GetAdminTransactionSwapQuotes_Output | GetAssetsAndLiabilities_Output | GetAssetsAndLiabilitiesV2_Output | GetInviteLinkState_Output | GetSeed_Output | GetUserOperationsFromAdmin_Output | GetUsersAdminInfo_Output | ListAdminInvoiceSwaps_Output | ListAdminTxSwaps_Output | ListChannels_Output | ListPeers_Output | ListUtxos_Output | LndGetInfo_Output | OpenChannel_Output | PayAdminInvoiceSwap_Output | PayAdminTransactionSwap_Output | RefundAdminInvoiceSwap_Output | SetUserInvited_Output | UpdateAdminNodeSettings_Output | UpdateAdminOnchainConfSettings_Output | UpdateChannelPolicy_Output
 export type AppContext = {
     app_id: string
 }
@@ -380,6 +380,9 @@ export type SetMockAppUserBalance_Output = ResultError | { status: 'OK' }
 export type SetMockInvoiceAsPaid_Input = {rpcName:'SetMockInvoiceAsPaid', req: SetMockInvoiceAsPaidRequest}
 export type SetMockInvoiceAsPaid_Output = ResultError | { status: 'OK' }
 
+export type SetUserInvited_Input = {rpcName:'SetUserInvited', req: SetUserInvitedRequest}
+export type SetUserInvited_Output = ResultError | { status: 'OK' }
+
 export type SubToWebRtcCandidates_Input = {rpcName:'SubToWebRtcCandidates',  socket: ProtoSocket<WebRtcCandidate> }
 export type SubToWebRtcCandidates_Output = ResultError | { status: 'OK' }
 
@@ -511,6 +514,7 @@ export type ServerMethods = {
     SetMockAppBalance?: (req: SetMockAppBalance_Input & {ctx: AppContext, requestContext?: RequestContext }) => Promise<void>
     SetMockAppUserBalance?: (req: SetMockAppUserBalance_Input & {ctx: AppContext, requestContext?: RequestContext }) => Promise<void>
     SetMockInvoiceAsPaid?: (req: SetMockInvoiceAsPaid_Input & {ctx: GuestContext, requestContext?: RequestContext }) => Promise<void>
+    SetUserInvited?: (req: SetUserInvited_Input & {ctx: AdminContext, requestContext?: RequestContext }) => Promise<void>
     SubToWebRtcCandidates?: (req: SubToWebRtcCandidates_Input & {ctx: MetricsContext, requestContext?: RequestContext }) => Promise<void>
     SubmitWebRtcMessage?: (req: SubmitWebRtcMessage_Input & {ctx: MetricsContext, requestContext?: RequestContext }) => Promise<WebRtcAnswer>
     UpdateAdminNodeSettings?: (req: UpdateAdminNodeSettings_Input & {ctx: AdminContext, requestContext?: RequestContext }) => Promise<AdminNodeSettings>
@@ -1218,16 +1222,18 @@ export type AppUserAdminInfo = {
     app_user_id: string
     has_callback_url: boolean
     has_topic_id: boolean
+    invited?: boolean
     npub: string
 }
-export type AppUserAdminInfoOptionalField = 'app_name'
-export const AppUserAdminInfoOptionalFields: AppUserAdminInfoOptionalField[] = ['app_name']
+export type AppUserAdminInfoOptionalField = 'app_name' | 'invited'
+export const AppUserAdminInfoOptionalFields: AppUserAdminInfoOptionalField[] = ['app_name', 'invited']
 export type AppUserAdminInfoOptions = OptionsBaseMessage & {
     checkOptionalsAreSet?: AppUserAdminInfoOptionalField[]
     app_name_CustomCheck?: (v?: string) => boolean
     app_user_id_CustomCheck?: (v: string) => boolean
     has_callback_url_CustomCheck?: (v: boolean) => boolean
     has_topic_id_CustomCheck?: (v: boolean) => boolean
+    invited_CustomCheck?: (v?: boolean) => boolean
     npub_CustomCheck?: (v: string) => boolean
 }
 export const AppUserAdminInfoValidate = (o?: AppUserAdminInfo, opts: AppUserAdminInfoOptions = {}, path: string = 'AppUserAdminInfo::root.'): Error | null => {
@@ -1245,6 +1251,9 @@ export const AppUserAdminInfoValidate = (o?: AppUserAdminInfo, opts: AppUserAdmi
 
     if (typeof o.has_topic_id !== 'boolean') return new Error(`${path}.has_topic_id: is not a boolean`)
     if (opts.has_topic_id_CustomCheck && !opts.has_topic_id_CustomCheck(o.has_topic_id)) return new Error(`${path}.has_topic_id: custom check failed`)
+
+    if ((o.invited || opts.allOptionalsAreSet || opts.checkOptionalsAreSet?.includes('invited')) && typeof o.invited !== 'boolean') return new Error(`${path}.invited: is not a boolean`)
+    if (opts.invited_CustomCheck && !opts.invited_CustomCheck(o.invited)) return new Error(`${path}.invited: custom check failed`)
 
     if (typeof o.npub !== 'string') return new Error(`${path}.npub: is not a string`)
     if (opts.npub_CustomCheck && !opts.npub_CustomCheck(o.npub)) return new Error(`${path}.npub: custom check failed`)
@@ -5753,6 +5762,29 @@ export const SetMockInvoiceAsPaidRequestValidate = (o?: SetMockInvoiceAsPaidRequ
 
     if (typeof o.invoice !== 'string') return new Error(`${path}.invoice: is not a string`)
     if (opts.invoice_CustomCheck && !opts.invoice_CustomCheck(o.invoice)) return new Error(`${path}.invoice: custom check failed`)
+
+    return null
+}
+
+export type SetUserInvitedRequest = {
+    invited: boolean
+    user_id: string
+}
+export const SetUserInvitedRequestOptionalFields: [] = []
+export type SetUserInvitedRequestOptions = OptionsBaseMessage & {
+    checkOptionalsAreSet?: []
+    invited_CustomCheck?: (v: boolean) => boolean
+    user_id_CustomCheck?: (v: string) => boolean
+}
+export const SetUserInvitedRequestValidate = (o?: SetUserInvitedRequest, opts: SetUserInvitedRequestOptions = {}, path: string = 'SetUserInvitedRequest::root.'): Error | null => {
+    if (opts.checkOptionalsAreSet && opts.allOptionalsAreSet) return new Error(path + ': only one of checkOptionalsAreSet or allOptionalNonDefault can be set for each message')
+    if (typeof o !== 'object' || o === null) return new Error(path + ': object is not an instance of an object or is null')
+
+    if (typeof o.invited !== 'boolean') return new Error(`${path}.invited: is not a boolean`)
+    if (opts.invited_CustomCheck && !opts.invited_CustomCheck(o.invited)) return new Error(`${path}.invited: custom check failed`)
+
+    if (typeof o.user_id !== 'string') return new Error(`${path}.user_id: is not a string`)
+    if (opts.user_id_CustomCheck && !opts.user_id_CustomCheck(o.user_id)) return new Error(`${path}.user_id: custom check failed`)
 
     return null
 }

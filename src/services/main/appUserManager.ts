@@ -18,6 +18,7 @@ function appUserAdminInfo(appUser: {
     nostr_public_key?: string
     callback_url: string
     topic_id: string
+    invited?: boolean
     application?: { name: string }
 }): Types.AppUserAdminInfo {
     return {
@@ -25,6 +26,7 @@ function appUserAdminInfo(appUser: {
         npub: appUser.nostr_public_key || "",
         has_callback_url: appUser.callback_url !== "",
         has_topic_id: appUser.topic_id !== "",
+        invited: Boolean(appUser.invited),
         ...(appUser.application ? { app_name: appUser.application.name } : {}),
     }
 }
@@ -222,6 +224,14 @@ export default class {
         }))
 
         return { users: usersInfo, total }
+    }
+
+    async SetUserInvited(req: Types.SetUserInvitedRequest): Promise<void> {
+        if (!req.user_id?.trim()) {
+            throw new Error("user_id is required")
+        }
+        await this.storage.applicationStorage.SetUserInvited(req.user_id.trim(), Boolean(req.invited))
+        void this.backupManager.notifyBackupTable('application_users')
     }
 
     async CleanupInactiveUsers() {

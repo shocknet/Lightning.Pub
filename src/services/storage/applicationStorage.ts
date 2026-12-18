@@ -244,6 +244,17 @@ export default class {
         return this.dbs.FindOne<ApplicationUser>('ApplicationUser', { where: { user: { user_id: userId }, application: { app_id: application.app_id } } }, txId)
     }
 
+    async SetUserInvited(userId: string, invited: boolean, txId?: string): Promise<number> {
+        const appUsers = await this.dbs.Find<ApplicationUser>('ApplicationUser', { where: { user: { user_id: userId } } }, txId)
+        if (appUsers.length === 0) {
+            throw new Error("user not found")
+        }
+        for (const appUser of appUsers) {
+            await this.dbs.Update<ApplicationUser>('ApplicationUser', { identifier: appUser.identifier }, { invited }, txId)
+        }
+        return appUsers.length
+    }
+
     async GetAllAppUsersFromUser(userId: string, txId?: string): Promise<ApplicationUser[]> {
         return this.dbs.Find<ApplicationUser>('ApplicationUser', { where: { user: { user_id: userId } } }, txId)
     }

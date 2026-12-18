@@ -287,6 +287,13 @@ service LightningPub {
         option (nostr) = true;
     }
 
+    rpc SetUserInvited(structs.SetUserInvitedRequest) returns (structs.Empty) {
+        option (auth_type) = "Admin";
+        option (http_method) = "post";
+        option (http_route) = "/api/admin/user/invited";
+        option (nostr) = true;
+    }
+
     rpc GetUserOperationsFromAdmin(structs.GetUserOperationsFromAdminRequest) returns (structs.GetUserOperationsFromAdminResponse) {
         option (auth_type) = "Admin";
         option (http_method) = "post";

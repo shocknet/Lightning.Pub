@@ -67,6 +67,12 @@ message AppUserAdminInfo {
     bool has_callback_url = 3;
     bool has_topic_id = 4;
     optional string app_name = 5;
+    optional bool invited = 6;
+}
+
+message SetUserInvitedRequest {
+    string user_id = 1;
+    bool invited = 2;
 }
 
 message UserAdminInfo {

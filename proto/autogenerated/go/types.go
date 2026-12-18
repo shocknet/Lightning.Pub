@@ -233,6 +233,7 @@ type AppUserAdminInfo struct {
 	App_user_id      string `json:"app_user_id"`
 	Has_callback_url bool   `json:"has_callback_url"`
 	Has_topic_id     bool   `json:"has_topic_id"`
+	Invited          bool   `json:"invited"`
 	Npub             string `json:"npub"`
 }
 type Application struct {
@@ -981,6 +982,10 @@ type SetMockAppUserBalanceRequest struct {
 type SetMockInvoiceAsPaidRequest struct {
 	Amount  int64  `json:"amount"`
 	Invoice string `json:"invoice"`
+}
+type SetUserInvitedRequest struct {
+	Invited bool   `json:"invited"`
+	User_id string `json:"user_id"`
 }
 type SingleMetricReq struct {
 	App_id       string           `json:"app_id"`
