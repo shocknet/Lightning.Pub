@@ -44,6 +44,8 @@ export type ServiceSettings = {
     defaultAppName: string
     lnurlMetaText: string,
     allowHttpUpgrade: boolean
+    disableNewAccounts: boolean
+    requireInviteToReceive: boolean
 
 
 }
@@ -69,6 +71,8 @@ export const LoadServiceSettingsFromEnv = (dbEnv: Record<string, string | undefi
         bridgeUrl: chooseEnv("BRIDGE_URL", dbEnv, "https://shockwallet.app", addToDb),
         allowHttpUpgrade: chooseEnvBool("ALLOW_HTTP_UPGRADE", dbEnv, false, addToDb),
         shockPushBaseUrl: chooseEnv("SHOCK_PUSH_URL", dbEnv, "", addToDb),
+        disableNewAccounts: chooseEnvBool("DISABLE_NEW_ACCOUNTS", dbEnv, false, addToDb),
+        requireInviteToReceive: chooseEnvBool("REQUIRE_INVITE_TO_RECEIVE", dbEnv, false, addToDb),
     }
 }
 

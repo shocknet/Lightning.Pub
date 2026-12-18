@@ -53,6 +53,7 @@ import { InvoiceSwapBroadcastAttempted1796400000000 } from './1796400000000-invo
 import { InvoiceSwapBroadcastAccepted1796500000000 } from './1796500000000-invoice_swap_broadcast_accepted.js'
 import { ProviderAutomation1796700000000 } from './1796700000000-provider-automation.js'
 import { UserInvoicePaymentCase1796600000000 } from './1796600000000-user-invoice-payment-case.js'
+import { ApplicationUserInvited1796800000000 } from './1796800000000-application_user_invited.js'
 
 import { LndMetrics1703170330183 } from './1703170330183-lnd_metrics.js'
 import { ChannelRouting1709316653538 } from './1709316653538-channel_routing.js'
@@ -82,7 +83,7 @@ export const allMigrations = [Initial1703170309875, LspOrder1718387847693, Liqui
     InvoiceSwapFundingLock1791000000000, OptionalOfferCallback1794220000000,
     TxSwapClaimBroadcastAccepted1796100000000, TxSwapClaimHistory1796200000000,
     UserInvoicePaymentFailure1796300000000, InvoiceSwapBroadcastAttempted1796400000000,
-    InvoiceSwapBroadcastAccepted1796500000000, UserInvoicePaymentCase1796600000000, ProviderAutomation1796700000000]
+    InvoiceSwapBroadcastAccepted1796500000000, UserInvoicePaymentCase1796600000000, ProviderAutomation1796700000000, ApplicationUserInvited1796800000000]
 
 
 export const allMetricsMigrations = [LndMetrics1703170330183, ChannelRouting1709316653538, HtlcCount1724266887195, BalanceEvents1724860966825,

@@ -297,18 +297,6 @@ export default (methods: Types.ServerMethods, opts: NostrOptions) => {
                                         callsMetrics.push({ ...opInfo, ...opStats, ...ctx })
                                     }
                                     break
-                                case 'EnrollAdminToken':
-                                    if (!methods.EnrollAdminToken) {
-                                        throw new Error('method not defined: EnrollAdminToken')
-                                    } else {
-                                        const error = Types.EnrollAdminTokenRequestValidate(operation.req)
-                                        opStats.validate = process.hrtime.bigint()
-                                        if (error !== null) throw error
-                                        await methods.EnrollAdminToken({...operation, ctx}); responses.push({ status: 'OK' })
-                                        opStats.handle = process.hrtime.bigint()
-                                        callsMetrics.push({ ...opInfo, ...opStats, ...ctx })
-                                    }
-                                    break
                                 case 'EnrollMessagingToken':
                                     if (!methods.EnrollMessagingToken) {
                                         throw new Error('method not defined: EnrollMessagingToken')
@@ -708,7 +696,7 @@ export default (methods: Types.ServerMethods, opts: NostrOptions) => {
             case 'EnrollAdminToken':
                 try {
                     if (!methods.EnrollAdminToken) throw new Error('method: EnrollAdminToken is not implemented')
-                    const authContext = await opts.NostrUserAuthGuard(req.appId, req.authIdentifier)
+                    const authContext = await opts.NostrGuestWithPubAuthGuard(req.appId, req.authIdentifier)
                     stats.guard = process.hrtime.bigint()
                     authCtx = authContext
                     const request = req.body

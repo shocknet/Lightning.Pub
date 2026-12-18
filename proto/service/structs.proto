@@ -831,6 +831,7 @@ message UserInfo{
     string nmanage = 12;
     string topic_id = 13;
     optional bool can_receive_lightning = 14;
+    optional bool receive_disabled = 15;
 }
 
 
@@ -1328,6 +1329,8 @@ message AdminNodeSettings {
     bool remote_backup_env_locked = 7;
     int64 lsp_channel_threshold = 8;
     bool lsp_threshold_env_locked = 9;
+    optional string enroll_state = 10;
+    optional bool enroll_state_env_locked = 11;
 }
 
 message UpdateAdminNodeSettingsRequest {
@@ -1336,6 +1339,7 @@ message UpdateAdminNodeSettingsRequest {
     bool automate_liquidity = 3;
     RemoteBackup remote_backup = 4;
     int64 lsp_channel_threshold = 5;
+    optional string enroll_state = 6;
 }
 
 message AdminOnchainConfSettings {

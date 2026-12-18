@@ -32,6 +32,7 @@ import { BackupManager } from '../backup/backupManager.js'
 import { AssertDebitFrequency } from '../CLINK/debitTypes.js'
 import { InvoiceAlreadyFailedError, InvoiceAlreadyPaidError, InvoicePaymentInProgressError, UserBannedError } from './invoicePaymentErrors.js'
 import { assertIntegerSats } from '../helpers/sats.js'
+import { EnvCanBeBoolean } from '../helpers/envParser.js'
 import { isMatchingBootstrapProvider } from './bootstrapRotation.js'
 
 const canonicalBolt11 = (invoice: string) => invoice.toLowerCase()
@@ -720,12 +721,24 @@ export default class {
         this.backupManager.notifyBackupTable('user_balances')
     }
 
+    private async assertReceiveAllowed(userId: string, app?: Application): Promise<void> {
+        const requireInvite = this.settings.getSettings().serviceSettings.requireInviteToReceive || EnvCanBeBoolean("REQUIRE_INVITE_TO_RECEIVE")
+        if (!requireInvite || !app) {
+            return
+        }
+        const appUser = await this.storage.applicationStorage.GetAppUserFromUser(app, userId)
+        if (appUser && !appUser.invited) {
+            throw new Error("Receiving is disabled on this account. Enter an invite code to unlock.")
+        }
+    }
+
     async NewAddress(ctx: Types.UserContext, req: Types.NewAddressRequest): Promise<Types.NewAddressResponse> {
         const app = await this.storage.applicationStorage.GetApplication(ctx.app_id)
         const user = await this.storage.userStorage.GetUser(ctx.user_id)
         if (user.locked) {
             throw new Error("user is banned, cannot generate address")
         }
+        await this.assertReceiveAllowed(ctx.user_id, app)
         const existingAddress = await this.storage.paymentStorage.GetExistingUserAddress(ctx.user_id, app)
         if (existingAddress) {
             return { address: existingAddress.address }
@@ -741,6 +754,7 @@ export default class {
         if (user.locked) {
             throw new Error("user is banned, cannot generate invoice")
         }
+        await this.assertReceiveAllowed(userId, options.linkedApplication)
         assertIntegerSats(req.amountSats, "amount")
         if (!Number.isSafeInteger(options.expiry)) {
             throw new Error("expiry must be an integer number of seconds")

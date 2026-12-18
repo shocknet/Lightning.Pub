@@ -162,6 +162,8 @@ type AdminNodeSettings struct {
 	Automate_liquidity            bool          `json:"automate_liquidity"`
 	Automate_liquidity_env_locked bool          `json:"automate_liquidity_env_locked"`
 	Avatar_url                    string        `json:"avatar_url"`
+	Enroll_state                  string        `json:"enroll_state"`
+	Enroll_state_env_locked       bool          `json:"enroll_state_env_locked"`
 	Lsp_channel_threshold         int64         `json:"lsp_channel_threshold"`
 	Lsp_threshold_env_locked      bool          `json:"lsp_threshold_env_locked"`
 	Node_name                     string        `json:"node_name"`
@@ -1055,6 +1057,7 @@ type TxSwapsList struct {
 type UpdateAdminNodeSettingsRequest struct {
 	Automate_liquidity    bool          `json:"automate_liquidity"`
 	Avatar_url            string        `json:"avatar_url"`
+	Enroll_state          string        `json:"enroll_state"`
 	Lsp_channel_threshold int64         `json:"lsp_channel_threshold"`
 	Node_name             string        `json:"node_name"`
 	Remote_backup         *RemoteBackup `json:"remote_backup"`
@@ -1116,6 +1119,7 @@ type UserInfo struct {
 	Network_max_fee_fixed int64  `json:"network_max_fee_fixed"`
 	Nmanage               string `json:"nmanage"`
 	Noffer                string `json:"noffer"`
+	Receive_disabled      bool   `json:"receive_disabled"`
 	Service_fee_bps       int64  `json:"service_fee_bps"`
 	Topic_id              string `json:"topic_id"`
 	Userid                string `json:"userId"`

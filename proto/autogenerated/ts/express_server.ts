@@ -471,18 +471,6 @@ export default (methods: Types.ServerMethods, opts: ServerOptions) => {
                                 callsMetrics.push({ ...opInfo, ...opStats, ...ctx })
                             }
                             break
-                        case 'EnrollAdminToken':
-                            if (!methods.EnrollAdminToken) {
-                                throw new Error('method EnrollAdminToken not found' )
-                            } else {
-                                const error = Types.EnrollAdminTokenRequestValidate(operation.req)
-                                opStats.validate = process.hrtime.bigint()
-                                if (error !== null) throw error
-                                await methods.EnrollAdminToken({...operation, ctx, requestContext}); responses.push({ status: 'OK' })
-                                opStats.handle = process.hrtime.bigint()
-                                callsMetrics.push({ ...opInfo, ...opStats, ...ctx })
-                            }
-                            break
                         case 'EnrollMessagingToken':
                             if (!methods.EnrollMessagingToken) {
                                 throw new Error('method EnrollMessagingToken not found' )
@@ -952,7 +940,7 @@ export default (methods: Types.ServerMethods, opts: ServerOptions) => {
         const requestContext = createRequestContext(req, res)
         try {
             if (!methods.EnrollAdminToken) throw new Error('method: EnrollAdminToken is not implemented')
-            const authContext = await opts.UserAuthGuard(req.headers['authorization'], requestContext)
+            const authContext = await opts.GuestWithPubAuthGuard(req.headers['authorization'], requestContext)
             authCtx = authContext
             stats.guard = process.hrtime.bigint()
             const request = req.body

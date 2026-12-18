@@ -99,7 +99,7 @@ The nostr server will send back a message response, and inside the body there wi
   - This methods has an __empty__ __response__ body
 
 - EnrollAdminToken
-  - auth type: __User__
+  - auth type: __GuestWithPub__
   - input: [EnrollAdminTokenRequest](#EnrollAdminTokenRequest)
   - This methods has an __empty__ __response__ body
 
@@ -643,7 +643,7 @@ The nostr server will send back a message response, and inside the body there wi
   - This methods has an __empty__ __response__ body
 
 - EnrollAdminToken
-  - auth type: __User__
+  - auth type: __GuestWithPub__
   - http method: __post__
   - http route: __/api/guest/npub/enroll/admin__
   - input: [EnrollAdminTokenRequest](#EnrollAdminTokenRequest)
@@ -1333,6 +1333,8 @@ The nostr server will send back a message response, and inside the body there wi
   - __automate_liquidity__: _boolean_
   - __automate_liquidity_env_locked__: _boolean_
   - __avatar_url__: _string_
+  - __enroll_state__: _string_ *this field is optional
+  - __enroll_state_env_locked__: _boolean_ *this field is optional
   - __lsp_channel_threshold__: _number_
   - __lsp_threshold_env_locked__: _boolean_
   - __node_name__: _string_
@@ -2226,6 +2228,7 @@ The nostr server will send back a message response, and inside the body there wi
 ### UpdateAdminNodeSettingsRequest
   - __automate_liquidity__: _boolean_
   - __avatar_url__: _string_
+  - __enroll_state__: _string_ *this field is optional
   - __lsp_channel_threshold__: _number_
   - __node_name__: _string_
   - __remote_backup__: _[RemoteBackup](#RemoteBackup)_
@@ -2287,6 +2290,7 @@ The nostr server will send back a message response, and inside the body there wi
   - __network_max_fee_fixed__: _number_
   - __nmanage__: _string_
   - __noffer__: _string_
+  - __receive_disabled__: _boolean_ *this field is optional
   - __service_fee_bps__: _number_
   - __topic_id__: _string_
   - __userId__: _string_

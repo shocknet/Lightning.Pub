@@ -8,6 +8,7 @@ import { getLogger } from '../helpers/logger.js'
 import SettingsManager from './settingsManager.js'
 import { BackupManager } from '../backup/backupManager.js'
 import { assertCallbackUrlAllowed } from '../helpers/safeOutboundFetch.js'
+import { EnvCanBeBoolean } from '../helpers/envParser.js'
 import { clampPageLimit, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from '../helpers/pageLimit.js'
 import { pickDefaultApp } from './adminNodeSettings.js'
 import { Application } from '../storage/entity/Application.js'
@@ -142,7 +143,13 @@ export default class {
             bridge_url: this.settings.getSettings().serviceSettings.bridgeUrl,
             topic_id: appUser.topic_id,
             ...(canReceiveLightning !== undefined ? { can_receive_lightning: canReceiveLightning } : {}),
+            receive_disabled: this.isReceiveDisabled(appUser),
         }
+    }
+
+    private isReceiveDisabled(appUser: { invited?: boolean }): boolean {
+        const requireInvite = this.settings.getSettings().serviceSettings.requireInviteToReceive || EnvCanBeBoolean("REQUIRE_INVITE_TO_RECEIVE")
+        return requireInvite && !appUser.invited
     }
 
     async UpdateCallbackUrl(ctx: Types.UserContext, req: Types.CallbackUrl): Promise<Types.CallbackUrl> {

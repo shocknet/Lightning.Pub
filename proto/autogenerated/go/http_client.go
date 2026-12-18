@@ -721,7 +721,7 @@ func NewClient(params ClientParams) *Client {
 			return nil
 		},
 		EnrollAdminToken: func(req EnrollAdminTokenRequest) error {
-			auth, err := params.RetrieveUserAuth()
+			auth, err := params.RetrieveGuestWithPubAuth()
 			if err != nil {
 				return err
 			}

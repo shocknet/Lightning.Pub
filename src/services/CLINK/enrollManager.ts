@@ -52,7 +52,7 @@ export class EnrollManager {
         if (!enrollPowSatisfied(ctx.eventId, ctx.tags, powBits)) {
             this.deny(5, { required_difficulty: powBits })
         }
-        if (!app.allow_user_creation || EnvCanBeBoolean("DISABLE_NEW_ACCOUNTS")) {
+        if (!app.allow_user_creation || this.settings.getSettings().serviceSettings.disableNewAccounts || EnvCanBeBoolean("DISABLE_NEW_ACCOUNTS")) {
             this.deny(1)
         }
         const createRate = this.limiter.tryAdd("create")

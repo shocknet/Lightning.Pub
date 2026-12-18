@@ -27,7 +27,10 @@ import { clampPageLimit, DEFAULT_LND_PAGE_SIZE, DEFAULT_PAGE_SIZE, MAX_LIQUIDITY
 import { aliasByRemotePubkey } from "../helpers/channelAliases.js";
 import {
     ADMIN_AUTOMATION_ENV,
+    ADMIN_DISABLE_NEW_ACCOUNTS_ENV,
     ADMIN_LSP_THRESHOLD_ENV,
+    assertEnrollState,
+    enrollStateFromFlags,
     ADMIN_NODE_NAME_ENV,
     ADMIN_TIER1_CONFS_ENV,
     ADMIN_TIER1_LIMIT_ENV,
@@ -278,11 +281,8 @@ export class AdminManager {
         } catch (err: any) { }
     }
 
-    PromoteUserToAdmin = async (appId: string, appUserId: string, token: string) => {
-        this.log(`Attempting to promote user ${appUserId} to admin.`)
-        const app = await this.storage.applicationStorage.GetApplication(appId)
-        const appUser = await this.storage.applicationStorage.GetApplicationUser(app, appUserId)
-        const npub = appUser.nostr_public_key
+    PromoteUserToAdmin = async (appId: string, npub: string, token: string) => {
+        this.log(`Attempting to promote pub ${npub} to admin.`)
         if (!npub) {
             throw new Error("no npub found for user")
         }
@@ -297,6 +297,9 @@ export class AdminManager {
             this.log(ERROR, `Provided admin token does not match stored token.`)
             throw new Error("invalid enroll token")
         }
+        const app = await this.storage.applicationStorage.GetApplication(appId)
+        await this.storage.applicationStorage.GetOrCreateNostrAppUser(app, npub, { bypassNewAccountDisable: true, invited: true })
+        void this.backupManager?.notifyBackupTable('application_users', 'user_balances')
         this.log(`Token validated. Writing admin npub ${npub} to ${this.adminNpubPath}`)
         fs.writeFileSync(this.adminNpubPath, npub)
         this.log(`Unlinking enroll token at ${this.adminEnrollTokenPath}`)
@@ -444,6 +447,8 @@ export class AdminManager {
             remote_backup_env_locked: isRemoteBackupEnvLocked(),
             lsp_channel_threshold: this.settings.getSettings().lspSettings.channelThreshold,
             lsp_threshold_env_locked: isEnvLocked(ADMIN_LSP_THRESHOLD_ENV),
+            enroll_state: enrollStateFromFlags(service.disableNewAccounts, app?.allow_user_creation ?? false),
+            enroll_state_env_locked: isEnvLocked(ADMIN_DISABLE_NEW_ACCOUNTS_ENV),
         }
     }
 
@@ -454,8 +459,9 @@ export class AdminManager {
         assertAvatarUrl(avatar)
         assertLspThreshold(req.lsp_channel_threshold)
         assertRemoteBackup(req.remote_backup)
+        const nextEnrollState = req.enroll_state !== undefined ? assertEnrollState(req.enroll_state) : undefined
         const current = await this.GetAdminNodeSettings()
-        this.assertUnlockedChange(current, name, req)
+        this.assertUnlockedChange(current, name, req, nextEnrollState)
 
         const app = await this.loadDefaultApp()
         let beaconDirty = false
@@ -470,6 +476,21 @@ export class AdminManager {
             await this.storage.applicationStorage.UpdateApplication(app, { avatar_url: avatar })
             app.avatar_url = avatar
             beaconDirty = true
+        }
+
+        if (nextEnrollState !== undefined && !current.enroll_state_env_locked) {
+            const disableChanged = await this.settings.updateDisableNewAccounts(nextEnrollState === 'closed')
+            if (disableChanged) {
+                beaconDirty = true
+            }
+            if (app && nextEnrollState !== 'closed') {
+                const allowCreation = nextEnrollState === 'open'
+                if (app.allow_user_creation !== allowCreation) {
+                    await this.storage.applicationStorage.UpdateApplication(app, { allow_user_creation: allowCreation })
+                    app.allow_user_creation = allowCreation
+                    beaconDirty = true
+                }
+            }
         }
 
         if (!current.automate_liquidity_env_locked) {
@@ -524,7 +545,12 @@ export class AdminManager {
         return this.GetAdminOnchainConfSettings()
     }
 
-    private assertUnlockedChange = (current: Types.AdminNodeSettings, name: string, req: Types.UpdateAdminNodeSettingsRequest) => {
+    private assertUnlockedChange = (
+        current: Types.AdminNodeSettings,
+        name: string,
+        req: Types.UpdateAdminNodeSettingsRequest,
+        nextEnrollState?: string,
+    ) => {
         if (current.node_name_env_locked && name !== current.node_name) {
             throw new Error("node name is set in the environment")
         }
@@ -536,6 +562,9 @@ export class AdminManager {
         }
         if (current.remote_backup_env_locked && this.remoteBackupWouldChange(req.remote_backup)) {
             throw new Error("remote backup is set in the environment")
+        }
+        if (current.enroll_state_env_locked && nextEnrollState !== undefined && nextEnrollState !== current.enroll_state) {
+            throw new Error("new account policy is set in the environment")
         }
     }
 
