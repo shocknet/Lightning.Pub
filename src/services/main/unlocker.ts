@@ -54,6 +54,7 @@ export class Unlocker {
     private channelBackupSink: ChannelBackupSink | null = null
     /** Counts snapshots pushed by the subscription, so a slower explicit export cannot overwrite a newer one. */
     private streamedBackups = 0
+    private snapshotRequest = 0
     constructor(settings: SettingsManager, storage: Storage, nostrSender: NostrSender) {
         this.settings = settings
         this.storage = storage
@@ -102,7 +103,7 @@ export class Unlocker {
             return (await this.getWalletState(WALLET_STATE_QUERY_SECONDS)) === WalletState.NON_EXISTING
         } catch (err: any) {
             this.log("failed to check seed for node", err.message || err)
-            return false
+            throw new Error("Could not check wallet recovery phrase availability. Retry setup.")
         }
     }
 
@@ -465,11 +466,32 @@ export class Unlocker {
         const stream = ln.subscribeChannelBackups({}, { abort: this.abortController.signal })
         stream.responses.onMessage(msg => this.saveChannelBackup(pub, msg))
         return new Promise(resolve => {
+            let ended = false
+            let retry: NodeJS.Timeout | undefined
+            const finish = () => {
+                ended = true
+                clearTimeout(retry)
+                resolve()
+            }
             stream.responses.onError(err => {
                 this.log("channel backup stream error", err.message)
-                resolve()
+                finish()
             })
-            stream.responses.onComplete(() => resolve())
+            stream.responses.onComplete(finish)
+            // Subscribe first, then cover changes during the gap. LND does not
+            // replay missed changes. Keep the stream live if export fails.
+            const refresh = async () => {
+                if (ended || this.abortController.signal.aborted) return
+                try {
+                    await this.SyncChannelBackup()
+                } catch (err: any) {
+                    this.log("channel backup refresh failed", err.message)
+                    if (!ended && !this.abortController.signal.aborted) {
+                        retry = setTimeout(refresh, BACKUP_RESUBSCRIBE_SECONDS * 1000).unref()
+                    }
+                }
+            }
+            if (this.channelBackupSink) void refresh()
         })
     }
 
@@ -487,9 +509,10 @@ export class Unlocker {
         }
         const { lndCert, macaroon } = this.getCreds()
         const ln = this.GetLightningClient(lndCert, macaroon)
+        const request = ++this.snapshotRequest
         const streamedBefore = this.streamedBackups
         const res = await ln.exportAllChannelBackups({}, DeadLineMetadata())
-        if (this.streamedBackups !== streamedBefore) {
+        if (this.streamedBackups !== streamedBefore || request !== this.snapshotRequest) {
             return
         }
         const scb = scbFromSnapshot(res.response)

@@ -47,13 +47,15 @@ export class LiquidityProvider {
     settledProviderPayments: Record<string, true> = {}
     feesCache: Types.CumulativeFees | null = null
     lastSeenBeacon = 0
+    private balanceRevision = 0
     latestReceivedBalance = 0
     /** False until a provider RPC reports a balance. Default 0 is not an observed zero. */
     observedProviderBalance = false
     incrementProviderBalance: (balance: number, tx?: string) => Promise<void>
+    private systemPayments = new Set<string>()
     pendingPaymentsAck: Record<string, boolean> = {}
     // make the sub process accept client
-    constructor(getSettings: () => LiquiditySettings, utils: Utils, invoicePaidCb: InvoicePaidCb, incrementProviderBalance: (balance: number) => Promise<any>) {
+    constructor(getSettings: () => LiquiditySettings, utils: Utils, invoicePaidCb: InvoicePaidCb, incrementProviderBalance: (balance: number, tx?: string) => Promise<void>) {
         this.utils = utils
         this.getSettings = getSettings
         this.invoicePaidCb = invoicePaidCb
@@ -192,9 +194,10 @@ export class LiquidityProvider {
             //this.log("got user operation", res.operation)
             if (res.operation.type === Types.UserOperationType.INCOMING_INVOICE) {
                 try {
-                    await this.invoicePaidCb(res.operation.identifier, res.operation.amount, 'provider')
-                    this.incrementProviderBalance(res.operation.amount)
+                    // Channel eligibility is checked from invoicePaidCb, before it returns.
                     this.setObservedBalance(res.latest_balance)
+                    await this.invoicePaidCb(res.operation.identifier, res.operation.amount, 'provider')
+                    await this.incrementProviderBalance(res.operation.amount)
                 } catch (err: any) {
                     this.log("error processing incoming invoice", err.message)
                 }
@@ -287,6 +290,7 @@ export class LiquidityProvider {
     }
 
     GetUserState = async () => {
+        const revision = this.balanceRevision
         const res = await Promise.race([this.client.GetUserInfo(), new Promise<Types.ResultError>(res => setTimeout(() => res({ status: 'ERROR', reason: 'timeout' }), 10 * 1000))])
         if (res.status === 'ERROR') {
             this.log(ERROR, "error getting user info:", res.reason)
@@ -296,7 +300,8 @@ export class LiquidityProvider {
             serviceFeeFloor: res.network_max_fee_fixed,
             serviceFeeBps: res.service_fee_bps
         }
-        this.setObservedBalance(res.balance)
+        // A live payment may have arrived while GetUserInfo was in flight.
+        if (revision === this.balanceRevision) this.setObservedBalance(res.balance)
         this.utils.stateBundler.AddBalancePoint('providerBalance', res.balance)
         this.utils.stateBundler.AddBalancePoint('providerMaxWithdrawable', res.max_withdrawable)
         return res
@@ -332,6 +337,7 @@ export class LiquidityProvider {
     HasObservedBalance = () => this.observedProviderBalance
 
     private setObservedBalance = (balance: number) => {
+        this.balanceRevision++
         this.latestReceivedBalance = balance
         this.observedProviderBalance = true
     }
@@ -443,7 +449,8 @@ export class LiquidityProvider {
         return true
     }
 
-    PayInvoice = async (invoice: string, decodedAmount: number, from: 'user' | 'system', feeLimit?: number) => {
+    PayInvoice = async (invoice: string, decodedAmount: number, from: 'user' | 'system', feeLimit?: number,
+        settleSystemPayment?: (amount: number, fee: number) => Promise<void>) => {
         try {
             if (!this.IsReady()) {
                 throw new Error("liquidity provider is not ready yet, disabled or unreachable")
@@ -464,9 +471,12 @@ export class LiquidityProvider {
                 this.lastSeenBeacon = 0
             }, 1000 * 10)
             this.pendingPaymentsAck[invoice] = true
-            const res = await this.client.PayInvoice({ invoice, amount: 0, expected_fees: fees })
-            delete this.pendingPaymentsAck[invoice]
-            clearTimeout(timeout)
+            if (from === 'system') this.systemPayments.add(invoice)
+            const res = await this.client.PayInvoice({ invoice, amount: 0, expected_fees: fees }).finally(() => {
+                clearTimeout(timeout)
+                delete this.pendingPaymentsAck[invoice]
+                this.systemPayments.delete(invoice)
+            })
             if (res.status === 'ERROR') {
                 this.log("error paying invoice", res.reason)
                 throw new Error(res.reason)
@@ -476,9 +486,10 @@ export class LiquidityProvider {
             // User payments are finalized (balance decrement) only when the pending DB row is
             // marked paid — either in PayExternalInvoice or checkPendingProviderPayment on
             // startup. Decrementing here would double-count on crash recovery.
-            // System payments have no pending row / recovery path, so settle immediately.
+            // Automated payments settle atomically with their pending record.
             if (from === 'system') {
-                await this.SettleProviderPayment(invoice, totalPaid)
+                if (settleSystemPayment) await settleSystemPayment(res.amount_paid, res.service_fee)
+                else await this.SettleProviderPayment(invoice, totalPaid)
             }
             this.setObservedBalance(res.latest_balance)
             this.utils.stateBundler.AddTxPoint('paidAnInvoice', decodedAmount, { used: 'provider', from, timeDiscount: true })
@@ -657,7 +668,9 @@ export class LiquidityProvider {
 
         // this.log("subbing  to single send", reqId, message.rpcName || 'no rpc name')
         return new Promise(res => {
-            const timeoutMs = message.rpcName === 'GetPaymentState' ? this.paymentStateTimeoutMs : 0
+            const timeoutMs = message.rpcName === 'GetPaymentState' ? this.paymentStateTimeoutMs
+                : message.rpcName === 'GetUserInfo' ? 10_000
+                : message.rpcName === 'PayInvoice' && this.systemPayments.has(message.body?.invoice) ? 120_000 : 0
             let settled = false
             let timer: NodeJS.Timeout | undefined
             const finish = (response: any) => {

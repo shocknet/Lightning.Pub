@@ -19,6 +19,18 @@ export class LiquidityStorage {
         return this.dbs.CreateAndSave<LspOrder>('LspOrder', order)
     }
 
+    async SetPendingDrain(pub: string, expected: string, invoice: string, tx?: string) {
+        const updated = await this.dbs.Update<TrackedProvider>('TrackedProvider',
+            { provider_type: 'lnPub', provider_pubkey: pub, pending_drain_invoice: expected },
+            { pending_drain_invoice: invoice }, tx)
+        if (updated !== 1) throw new Error("provider missing or pending drain changed")
+    }
+
+    async MarkLspOrderPaid(serial_id: number, total_paid: number, fees: number, tx: string) {
+        const updated = await this.dbs.Update<LspOrder>('LspOrder', { serial_id, total_paid: 0 }, { total_paid, fees }, tx)
+        if (updated !== 1) throw new Error("LSP order is no longer pending")
+    }
+
     async GetNoodeSeed(pubkey: string) {
         const node = await this.dbs.FindOne<LndNodeInfo>('LndNodeInfo', { where: { pubkey/* , seed: Not(IsNull()) */ } })
         return node?.seed

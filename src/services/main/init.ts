@@ -117,30 +117,21 @@ export const initMainHandler = async (log: PubLogger, settingsManager: SettingsM
     }
 
     const seed = await unlocker.GetSeedIfAvailable()
-    const backupManager = new BackupManager(storageManager, settingsManager)
+    const backupManager: BackupManager = new BackupManager(storageManager, settingsManager, {
+        loadSeed: unlocker.GetSeedIfAvailable,
+        countAddresses: () => mainHandler.lnd.CountAddresses(),
+        syncChannels: () => unlocker.SyncChannelBackup(),
+    })
     await backupManager.InitKeys(seed)
     settingsManager.setBackupManager(backupManager)
     adminManager.setBackupManager(backupManager)
     swaps.SetBackupManager(backupManager)
     unlocker.SetChannelBackupSink(scb => backupManager.ChannelBackupUpdate(scb))
 
-    const mainHandler = new Main(settingsManager, storageManager, adminManager, utils, unlocker, backupManager)
+    const mainHandler: Main = new Main(settingsManager, storageManager, adminManager, utils, unlocker, backupManager)
     adminManager.setLND(mainHandler.lnd)
     await mainHandler.lnd.Warmup()
     if (!settingsManager.getSettings().liquiditySettings.useOnlyLiquidityProvider) {
-        try {
-            const addressCount = await mainHandler.lnd.CountAddresses()
-            await backupManager.AddressUpdate(addressCount)
-        } catch (err: any) {
-            // The address count stays unset, so a later upload does not replace a stored count with 0.
-            log("failed to snapshot address count for backup", err.message || err)
-        }
-        try {
-            await unlocker.SyncChannelBackup()
-        } catch (err: any) {
-            // The channel state stays unknown, so the indexes shard is not replaced until a snapshot arrives.
-            log("failed to snapshot channel backup", err.message || err)
-        }
         try {
             await mainHandler.metricsManager.StampActiveChannels()
         } catch (err: any) {
@@ -172,7 +163,7 @@ export const initMainHandler = async (log: PubLogger, settingsManager: SettingsM
         }
     }))
     // Every shard, including empty tables, so a newly enabled destination is restorable.
-    // indexes is included only when both the address count and channel backup were snapshotted.
+    // A missing LND snapshot is retried with the full batch.
     await backupManager.uploadAllTables()
     const localProviderClient = pickDefaultApp(apps, defaultAppName)
     if (!localProviderClient) {

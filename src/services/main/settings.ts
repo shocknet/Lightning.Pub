@@ -1,5 +1,6 @@
 import { EnvCacher, EnvMustBeNonEmptyString, EnvMustBeInteger, chooseEnv, chooseEnvBool, chooseEnvInt } from '../helpers/envParser.js'
 import { DEFAULT_ENROLL_POW_BITS, ENROLL_MAX_DELTA_MS } from '../CLINK/clinkConstants.js'
+import { DEFAULT_LSP_CHANNEL_THRESHOLD } from "./adminNodeSettings.js"
 import os from 'os'
 import path from 'path'
 import { nip19 } from '@shocknet/clink-sdk'
@@ -189,7 +190,7 @@ export const LoadLSPSettingsFromEnv = (dbEnv: Record<string, string | undefined>
     const olympusServiceUrl = chooseEnv("OLYMPUS_LSP_URL", dbEnv, "https://lsps1.lnolymp.us/api/v1", addToDb)
     const voltageServiceUrl = chooseEnv("VOLTAGE_LSP_URL", dbEnv, "https://lsp.voltageapi.com/api/v1", addToDb)
     const flashsatsServiceUrl = chooseEnv("FLASHSATS_LSP_URL", dbEnv, "https://lsp.flashsats.xyz/lsp/channel", addToDb)
-    const channelThreshold = chooseEnvInt("LSP_CHANNEL_THRESHOLD", dbEnv, 1000000, addToDb)
+    const channelThreshold = chooseEnvInt("LSP_CHANNEL_THRESHOLD", dbEnv, DEFAULT_LSP_CHANNEL_THRESHOLD, addToDb)
     const maxRelativeFee = chooseEnvInt("LSP_MAX_FEE_BPS", dbEnv, 100, addToDb) / 10000
     return { olympusServiceUrl, voltageServiceUrl, channelThreshold, maxRelativeFee, flashsatsServiceUrl }
 
@@ -313,8 +314,7 @@ export const LoadSwapsSettingsFromEnv = (dbEnv: Record<string, string | undefine
 }
 
 export type BackupSettings = {
-    cloudEnabled: boolean
-    sftpEnabled: boolean
+    remote: "cloud" | "sftp" | "disabled"
     sftpHost: string
     sftpUser: string
     sftpPass: string
@@ -324,13 +324,26 @@ export type BackupSettings = {
 }
 
 export const LoadBackupSettingsFromEnv = (dbEnv: Record<string, string | undefined>, addToDb?: EnvCacher): BackupSettings => {
+    const remote = chooseEnv("BACKUP_REMOTE", dbEnv, "disabled", addToDb).trim().toLowerCase()
+    if (remote !== "cloud" && remote !== "sftp" && remote !== "disabled") {
+        throw new Error("BACKUP_REMOTE must be cloud, sftp, or disabled")
+    }
+    const sftpHost = chooseEnv("BACKUP_SFTP_HOST", dbEnv, "", addToDb).trim()
+    const sftpPort = remote === "sftp"
+        ? Number(chooseEnv("BACKUP_SFTP_PORT", dbEnv, "22", addToDb))
+        : chooseEnvInt("BACKUP_SFTP_PORT", dbEnv, 22, addToDb)
+    if (remote === "sftp") {
+        if (!sftpHost || /\s/.test(sftpHost)) throw new Error("BACKUP_REMOTE=sftp requires BACKUP_SFTP_HOST without spaces")
+        if (!Number.isSafeInteger(sftpPort) || sftpPort < 1 || sftpPort > 65535) {
+            throw new Error("BACKUP_SFTP_PORT must be between 1 and 65535")
+        }
+    }
     return {
-        cloudEnabled: chooseEnvBool("BACKUP_CLOUD_ENABLED", dbEnv, false, addToDb),
-        sftpEnabled: chooseEnvBool("BACKUP_SFTP_ENABLED", dbEnv, false, addToDb),
-        sftpHost: chooseEnv("BACKUP_SFTP_HOST", dbEnv, "backup.lightning.pub", addToDb),
+        remote,
+        sftpHost,
         sftpUser: chooseEnv("BACKUP_SFTP_USER", dbEnv, "", addToDb),
         sftpPass: chooseEnv("BACKUP_SFTP_PASS", dbEnv, "", addToDb),
-        sftpPort: chooseEnvInt("BACKUP_SFTP_PORT", dbEnv, 22, addToDb),
+        sftpPort,
         sftpHostFingerprint: chooseEnv("BACKUP_SFTP_HOST_FINGERPRINT", dbEnv, "", addToDb),
         localPath: chooseEnv("BACKUP_LOCAL_PATH", dbEnv, "", addToDb),
     }

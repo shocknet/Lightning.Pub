@@ -18,6 +18,11 @@ import { clampPageLimit, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from '../helpers/pag
 import { destPubkeyFromBolt11, toOperatorPaymentFailure } from '../helpers/paymentFailureReason.js'
 import { AppOperationKind, AppOperationsCursor, AppOperationsPage } from '../storage/paymentStorage.js'
 const cacheTTL = 1000 * 60 * 5 // 5 minutes
+export const isExpectedNotFoundMetric = (m: Pick<Types.RequestMetric, 'rpcName' | 'error'>): boolean =>
+    m.rpcName === 'GetPaymentState'
+    && typeof m.error === 'string'
+    && m.error.trim().toLowerCase() === 'invoice not found'
+
 export default class Handler {
 
     storage: Storage
@@ -307,6 +312,7 @@ export default class Handler {
     AddMetrics(newMetrics: (Types.RequestMetric & { app_id?: string })[]) {
         newMetrics.forEach(m => {
             const appId = m.app_id || "_root"
+            const success = !m.error || isExpectedNotFoundMetric(m)
             const um: Types.UsageMetric = {
                 rpc_name: m.rpcName,
                 batch: m.batch,
@@ -316,12 +322,12 @@ export default class Handler {
                 auth_in_nano: Number(m.guard - m.parse),
                 validate_in_nano: Number(m.validate - m.guard),
                 handle_in_nano: Number(m.handle - m.validate),
-                success: !m.error,
+                success,
                 app_id: m.app_id ? m.app_id : "",
                 processed_at_ms: m.startMs
             }
             const tlv = usageMetricsToTlv(um)
-            this.storage.metricsEventStorage.AddMetricEvent(appId, m.rpcName, encodeTLV(tlv), !m.error)
+            this.storage.metricsEventStorage.AddMetricEvent(appId, m.rpcName, encodeTLV(tlv), success)
         })
     }
 

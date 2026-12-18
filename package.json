@@ -42,7 +42,7 @@
     "@protobuf-ts/runtime": "^2.5.0",
     "@scure/base": "^2.4.0",
     "@scure/bip32": "^2.0.1",
-    "@shocknet/clink-sdk": "^1.8.0",
+    "@shocknet/clink-sdk": "^1.8.2",
     "@stablelib/xchacha20": "^1.0.1",
     "@types/cors": "^2.8.17",
     "@types/express": "^4.17.21",
@@ -54,7 +54,7 @@
     "@types/ws": "^8.5.12",
     "@vulpemventures/secp256k1-zkp": "^3.2.1",
     "axios": "^1.21.0",
-    "better-sqlite3": "^12.8.0",
+    "better-sqlite3": "12.8.0",
     "bitcoinjs-lib": "^6.1.10",
     "boltz-core": "^3.0.0",
     "cors": "^2.8.6",
@@ -69,12 +69,12 @@
     "qrcode-terminal": "^0.12.0",
     "reflect-metadata": "^0.2.2",
     "ssh2": "^1.17.0",
-    "tiny-secp256k1": "^2.2.4",
+    "tiny-secp256k1": "^2.2.5",
     "ts-node": "10.7.0",
     "typeorm": "^0.3.31",
     "typescript": "~6.0.3",
     "uri-template": "^2.0.0",
-    "ws": "^8.18.0",
+    "ws": "^8.23.2",
     "zip-a-folder": "^3.1.9"
   },
   "devDependencies": {
@@ -91,9 +91,13 @@
     "valibot": "1.5.0",
     "brace-expansion@1": "1.1.22",
     "brace-expansion@2": "2.1.8",
-    "brace-expansion@5": "5.1.0"
+    "brace-expansion@5": "5.1.0",
+    "glob": "14.0.9"
   },
   "optionalDependencies": {
     "wrtc": "^0.4.7"
+  },
+  "allowScripts": {
+    "better-sqlite3@12.8.0": true
   }
 }

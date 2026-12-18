@@ -10,7 +10,7 @@ export const ADMIN_TIER2_LIMIT_ENV = "ONCHAIN_TIER2_LIMIT_SATS"
 export const ADMIN_TIER2_CONFS_ENV = "ONCHAIN_TIER2_CONFS"
 export const ADMIN_TIER3_CONFS_ENV = "ONCHAIN_TIER3_CONFS"
 export const MAX_NODE_NAME_LEN = 64
-export const DEFAULT_LSP_CHANNEL_THRESHOLD = 1_000_000
+export const DEFAULT_LSP_CHANNEL_THRESHOLD = 500_000
 export const MAX_LSP_CHANNEL_THRESHOLD = 100_000_000_000
 
 export const isEnvLocked = (key: string) => !!process.env[key]
@@ -30,8 +30,7 @@ export type RemoteBackupConfig = {
 
 type RemoteBackupField = Exclude<keyof BackupSettings, 'localPath'>
 export const REMOTE_BACKUP_SETTINGS: { env: string, field: RemoteBackupField }[] = [
-    { env: "BACKUP_CLOUD_ENABLED", field: "cloudEnabled" },
-    { env: "BACKUP_SFTP_ENABLED", field: "sftpEnabled" },
+    { env: "BACKUP_REMOTE", field: "remote" },
     { env: "BACKUP_SFTP_HOST", field: "sftpHost" },
     { env: "BACKUP_SFTP_PORT", field: "sftpPort" },
     { env: "BACKUP_SFTP_USER", field: "sftpUser" },
@@ -45,9 +44,9 @@ export const changedRemoteBackupSettings = (current: BackupSettings, next: Backu
     REMOTE_BACKUP_SETTINGS.filter(s => current[s.field] !== next[s.field])
 
 export const remoteBackupFromSettings = (bs: BackupSettings): RemoteBackupConfig => {
-    const custom = bs.sftpEnabled
+    const custom = bs.remote === "sftp"
     return {
-        enabled: bs.cloudEnabled || custom,
+        enabled: bs.remote !== "disabled",
         host: custom ? bs.sftpHost : "",
         port: custom ? bs.sftpPort : DEFAULT_SFTP_PORT,
         user: custom ? bs.sftpUser : "",
@@ -62,13 +61,12 @@ export const backupSettingsFromRemote = (current: BackupSettings, remote: Remote
     const user = remote.user.trim()
     const custom = remote.enabled && host !== ""
     if (!custom) {
-        return { ...current, cloudEnabled: remote.enabled, sftpEnabled: false }
+        return { ...current, remote: remote.enabled ? "cloud" : "disabled" }
     }
-    const sameLogin = current.sftpEnabled && current.sftpHost === host && current.sftpUser === user
+    const sameLogin = current.remote === "sftp" && current.sftpHost === host && current.sftpUser === user
     return {
         ...current,
-        cloudEnabled: false,
-        sftpEnabled: true,
+        remote: "sftp",
         sftpHost: host,
         sftpPort: remote.port || DEFAULT_SFTP_PORT,
         sftpUser: user,

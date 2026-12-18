@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { EnvCanBeBoolean } from '../helpers/envParser.js'
 import { Between, FindOperator, In, IsNull, LessThanOrEqual, MoreThanOrEqual } from "typeorm"
 import { generateSecretKey, getPublicKey } from 'nostr-tools';
 import { Application } from "./entity/Application.js"
@@ -96,6 +97,9 @@ export default class {
     }
 
     async AddApplicationUser(application: Application, userIdentifier: string, balance: number, nostrPub?: string, opts?: { ownerOnlyClink?: boolean, txId?: string }) {
+        if (EnvCanBeBoolean("DISABLE_NEW_ACCOUNTS")) {
+            throw new Error("new account creation is disabled")
+        }
         if (isReservedAppUserIdentifier(userIdentifier)) {
             throw new Error("reserved user identifier")
         }

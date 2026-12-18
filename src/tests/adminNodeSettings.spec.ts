@@ -254,22 +254,22 @@ const testLspThresholdZeroReloads = async (h: Harness) => {
 }
 
 const savedCustomHost: BackupSettings = {
-    cloudEnabled: false, sftpEnabled: true, sftpHost: "sftp.example.com", sftpPort: 2222,
+    remote: "sftp", sftpHost: "sftp.example.com", sftpPort: 2222,
     sftpUser: "pub", sftpPass: "secret", sftpHostFingerprint: "SHA256:abc", localPath: "",
 }
 
 const testRemoteBackupMapping = (T: StorageTestBase) => {
     T.d("starting testRemoteBackupMapping")
     const managed = backupSettingsFromRemote(savedCustomHost, remote())
-    T.expect([managed.cloudEnabled, managed.sftpEnabled, managed.sftpHost]).to.deep.equal([true, false, "sftp.example.com"])
+    T.expect([managed.remote, managed.sftpHost]).to.deep.equal(["cloud", "sftp.example.com"])
     const off = backupSettingsFromRemote(savedCustomHost, remote({ enabled: false, host: "sftp.example.com" }))
-    T.expect([off.cloudEnabled, off.sftpEnabled]).to.deep.equal([false, false])
+    T.expect(off.remote).to.equal("disabled")
     const sameLogin = backupSettingsFromRemote(savedCustomHost, remote({ host: "sftp.example.com", port: 2222, user: "pub" }))
     T.expect(sameLogin.sftpPass).to.equal("secret")
     const newUser = backupSettingsFromRemote(savedCustomHost, remote({ host: "sftp.example.com", user: "other" }))
     T.expect([newUser.sftpPass, newUser.sftpPort]).to.deep.equal(["", DEFAULT_SFTP_PORT])
     T.expect(remoteBackupFromSettings(savedCustomHost).pass).to.equal("")
-    T.expect(remoteBackupFromSettings({ ...savedCustomHost, sftpEnabled: false, cloudEnabled: true }).host).to.equal("")
+    T.expect(remoteBackupFromSettings({ ...savedCustomHost, remote: "cloud" }).host).to.equal("")
     T.expect(isValidRemoteBackup(remote({ host: "bad host" }))).to.equal(false)
     T.expect(isValidRemoteBackup(remote({ host: "h", port: 70000 }))).to.equal(false)
     T.d("empty host is the Lightning.Pub server, the password survives only for the same host and user, and is never returned")
@@ -284,7 +284,7 @@ const testRemoteBackupPersists = async (h: AdminHarness) => {
     const reloaded = new SettingsManager(h.T.storage)
     await reloaded.InitSettings()
     const bs = reloaded.getSettings().backupSettings
-    h.T.expect([bs.sftpEnabled, bs.cloudEnabled, bs.sftpHost, bs.sftpPort, bs.sftpPass]).to.deep.equal([true, false, "sftp.example.com", 2222, "secret"])
+    h.T.expect([bs.remote, bs.sftpHost, bs.sftpPort, bs.sftpPass]).to.deep.equal(["sftp", "sftp.example.com", 2222, "secret"])
     await h.admin.UpdateAdminNodeSettings({ ...settingsReq(shown, shown.node_name), remote_backup: remote({ enabled: false }) })
     h.T.d("custom SFTP destination persists, reloads, and hides the password")
 }

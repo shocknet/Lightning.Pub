@@ -95,4 +95,25 @@ export default async (T: StorageTestBase) => {
     await testParallelConsumeCreatesOneUser(h)
     await testAlreadyLinkedDoesNotClaim(h)
     await testWrongAppDoesNotClaim(h)
+
+    const apps = T.storage.applicationStorage
+    await apps.GetOrCreateApplicationUser(h.app, 'existing', 0)
+    const invite = await addInvite(h)
+    const previous = process.env.DISABLE_NEW_ACCOUNTS
+    try {
+        process.env.DISABLE_NEW_ACCOUNTS = 'true'
+        const disabled = 'new account creation is disabled'
+        T.expect((await apps.GetOrCreateApplicationUser(h.app, 'existing', 0)).created).to.equal(false)
+        T.expect((await apps.GetOrCreateNostrAppUser(h.app, nostrPub(1))).nostr_public_key).to.equal(nostrPub(1))
+        await expectThrowsAsync(apps.GetOrCreateApplicationUser(h.app, 'new', 0), disabled)
+        await expectThrowsAsync(apps.GetOrCreateNostrAppUser(h.app, nostrPub(8)), disabled)
+        await expectThrowsAsync(apps.GetOrCreateNostrAppUser(h.app, nostrPub(8), { ownerOnlyClink: true }), disabled)
+        await expectThrowsAsync(consume(h, invite.inviteToken, nostrPub(8)), disabled)
+        T.expect(await tokenUsed(h, invite.inviteToken)).to.equal(false)
+        T.expect(await apps.FindNostrAppUser(nostrPub(8))).to.equal(null)
+    } finally {
+        if (previous === undefined) delete process.env.DISABLE_NEW_ACCOUNTS
+        else process.env.DISABLE_NEW_ACCOUNTS = previous
+    }
+    await consume(h, invite.inviteToken, nostrPub(8))
 }

@@ -1,36 +1,12 @@
 const COMMUNITY_RELAY_URL = 'wss://relay.lightning.pub';
 const INVITE_LINK_BASE = 'https://my.shockwallet.app/#/sources?addSource=';
-// Set when restore succeeds. A restored node has saved settings before an admin
-// is enrolled, so a disabled backup must stay manual across reload. localStorage
-// keeps the flag if the operator reopens the wizard in a new browser session.
-const RESTORED_SETUP_KEY = 'pub-wizard-restored';
-
-function markRestoredSetup() {
-    try { localStorage.setItem(RESTORED_SETUP_KEY, '1'); } catch (e) { /* private mode */ }
-}
-
-function restoredSetupPending() {
-    try {
-        if (localStorage.getItem(RESTORED_SETUP_KEY) === '1') return true;
-        if (sessionStorage.getItem(RESTORED_SETUP_KEY) === '1') {
-            localStorage.setItem(RESTORED_SETUP_KEY, '1');
-            sessionStorage.removeItem(RESTORED_SETUP_KEY);
-            return true;
-        }
-        return false;
-    } catch (e) { return false; }
-}
-
-function clearRestoredSetup() {
-    try { localStorage.removeItem(RESTORED_SETUP_KEY); } catch (e) { /* private mode */ }
-    try { sessionStorage.removeItem(RESTORED_SETUP_KEY); } catch (e) { /* private mode */ }
-}
 
 function isMissingBackupError(msg) {
     const s = (msg || '').toLowerCase();
-    return s.includes('no backup found')
-        || s.includes('no backup file')
-        || s.includes('not found or path is not a readable directory');
+    // Local shard errors also mention manifest.json in the directory instructions.
+    return s.includes('(missing manifest.json)')
+        || s.includes('no backup file manifest.json on the sftp server')
+        || s.includes('manifest.json not found or path is not a readable directory');
 }
 
 window.wizard = function () {
@@ -53,7 +29,8 @@ window.wizard = function () {
 
         // Liquidity / Backup
         liquidityChoice: 'manual',
-        backupChoice: 'remote',
+        seedConfirmed: false,
+        backupChoice: 'manual',
         backupHost: '',
         backupPort: 22,
         backupUser: '',
@@ -93,13 +70,22 @@ window.wizard = function () {
             await this.loadState();
             document.body.classList.add('wizard-ready');
 
+            window.addEventListener('pagehide', () => {
+                this.clearRestoreSecrets();
+                this.backupPass = '';
+            });
+
             window.addEventListener('popstate', (event) => {
                 if (event.state && event.state.step) {
                     this.step = event.state.step;
                 }
             });
 
+            if (this.step === 'connect') this.loadConnectInfo();
             this.$watch('step', (s) => {
+                if (!s.startsWith('restore-')) {
+                    this.clearRestoreSecrets();
+                }
                 if (s === 'connect') this.loadConnectInfo();
                 if (s !== 'connect') this.stopConnectPoll();
             });
@@ -116,7 +102,11 @@ window.wizard = function () {
         async fetchServiceState() {
             const res = await fetch('/wizard/service_state');
             if (!res.ok) throw new Error('Failed to load state');
-            return await res.json();
+            const state = await res.json();
+            if (state.status === 'ERROR' || (!state.has_ongoing_recovery && state.source_name === 'Error' && state.provider_name === 'Error loading state')) {
+                throw new Error('Could not check wallet and backup settings. Retry setup.');
+            }
+            return state;
         },
 
         async refreshServiceState() {
@@ -124,18 +114,14 @@ window.wizard = function () {
             this.serviceState = data;
 
             this.applyServiceFields(data);
+            if (data.app_id) {
+                try {
+                    this.seedConfirmed = localStorage.getItem('pub-seed-confirmed:' + data.app_id) === '1';
+                } catch { /* Keep the in-memory acknowledgement in private mode. */ }
+            }
             this.automateLiquidity = data.automate_liquidity;
             this.liquidityChoice = this.automateLiquidity === true ? 'automate' : 'manual';
-            // A finished restore leaves the DB dirty and first_run false, so the flag
-            // stays until an admin enrolls. first_run means this browser flag is stale:
-            // non-blocking startup already created the placeholder app.
-            if (data.admin_npub || data.is_db_clean || data.first_run) clearRestoredSetup();
-            // admin_npub is still empty after restore. A dirty DB or the restore
-            // flag keeps a disabled backup from being shown as the first-run remote default.
-            // first_run stays true in WIZARD_NON_BLOCKING until config is submitted, even
-            // though startup already created the default wallet app (is_db_clean false).
-            const configured = !!data.admin_npub || restoredSetupPending() || (data.is_db_clean === false && data.first_run !== true);
-            this.loadRemoteBackup(data.remote_backup, configured);
+            this.loadRemoteBackup(data.remote_backup);
             if (data.has_ongoing_recovery) {
                 this.restoreIntent = 'restore';
             }
@@ -156,7 +142,7 @@ window.wizard = function () {
                 }
             } catch (e) {
                 console.error('Error loading state', e);
-                this.error = 'Failed to connect to backend.';
+                this.error = e.message || 'Failed to connect to backend.';
             } finally {
                 this.loading = false;
                 // Always apply hash so deep links and back button work (even when backend is down)
@@ -367,8 +353,8 @@ window.wizard = function () {
             }
         },
 
-        // A first run defaults to the Lightning.Pub server; a configured node shows what it saved.
-        loadRemoteBackup(rb, configured) {
+        // The server resolves the default, saved choice and environment override.
+        loadRemoteBackup(rb) {
             if (!rb) return;
             this.backupHost = rb.host || '';
             this.backupPort = rb.port || 22;
@@ -377,14 +363,14 @@ window.wizard = function () {
             if (rb.enabled) {
                 this.backupChoice = rb.host ? 'custom' : 'remote';
             } else {
-                this.backupChoice = configured ? 'manual' : 'remote';
+                this.backupChoice = 'manual';
             }
         },
 
         remoteBackupPayload() {
             const custom = this.backupChoice === 'custom';
             return {
-                enabled: !!this.serviceState?.has_seed && this.backupChoice !== 'manual',
+                enabled: custom || this.backupChoice === 'remote',
                 host: custom ? this.backupHost.trim() : '',
                 port: custom ? (Number(this.backupPort) || 22) : 22,
                 user: custom ? this.backupUser.trim() : '',
@@ -425,15 +411,37 @@ window.wizard = function () {
             return nprofile ? INVITE_LINK_BASE + nprofile : '';
         },
 
+        confirmSeedSaved() {
+            this.seedConfirmed = true;
+            const id = this.serviceState?.app_id;
+            if (id) {
+                try { localStorage.setItem('pub-seed-confirmed:' + id, '1'); } catch { /* private mode */ }
+            }
+        },
+
+        async finishPairing() {
+            this.stopConnectPoll();
+            this.qrRevealed = false;
+            this.connectStringRaw = '';
+            document.getElementById('qrcode').replaceChildren();
+            try {
+                await this.refreshServiceState();
+                this.error = null;
+            } catch (e) {
+                this.error = e.message;
+            }
+            this.goTo('status');
+        },
+
         async loadConnectInfo() {
             this.qrRevealed = false;
             this.connectStringRaw = '';
             const res = await fetch('/wizard/admin_connect_info');
             if (res.status !== 200) return;
             const j = await res.json();
+            if (this.step !== 'connect') return;
             if (j.connect_info?.enrolled_npub) {
-                this.goTo('status');
-                return;
+                return this.finishPairing();
             }
             const str = (j.nprofile || '') + ':' + (j.connect_info?.admin_token || '');
             if (!str || str === ':') return;
@@ -456,8 +464,7 @@ window.wizard = function () {
                 if (res.status === 200) {
                     const j = await res.json();
                     if (j.connect_info?.enrolled_npub) {
-                        this.stopConnectPoll();
-                        this.goTo('status');
+                        if (this.step === 'connect') await this.finishPairing();
                     }
                 }
             }, 2000);
@@ -516,22 +523,26 @@ window.wizard = function () {
             if (!res.ok || data.status === 'ERROR') {
                 throw new Error(data.reason || 'Failed to save config');
             }
+            return payload.remote_backup;
         },
 
         async finishBackup() {
             try {
+                if (!this.serviceState) throw new Error('Reload the wizard to check your backup settings.')
                 if (this.backupChoice === 'custom' && !this.backupHost.trim()) {
                     throw new Error('Enter your SFTP server host, or pick another option.');
                 }
-                await this.submitWizardConfig();
-                await this.refreshServiceState();
+                const requested = await this.submitWizardConfig();
+                this.backupPass = '';
+                const { remote_backup: saved } = await this.refreshServiceState();
+                if (!saved || requested.enabled !== saved.enabled ||
+                    (requested.enabled && ['host', 'port', 'user', 'host_fingerprint'].some(k => requested[k] !== saved[k]))) {
+                    throw new Error('The requested backup settings did not take effect. Check the server configuration and retry.');
+                }
                 this.error = null;
-                document.getElementById('errorTextBackup').textContent = '';
                 this.goTo('connect');
             } catch (e) {
                 this.error = e.message;
-                const el = document.getElementById('errorTextBackup');
-                if (el) el.textContent = e.message;
             }
         },
 
@@ -550,6 +561,12 @@ window.wizard = function () {
             // and verify checksum. For now, word count is the UX gate.
             this.restorePhraseError = '';
             this.goTo('restore-source');
+        },
+
+        clearRestoreSecrets() {
+            this.restorePhrase = '';
+            this.restoreSftpPass = '';
+            this.restoreSftpUser = '';
         },
 
         async executeRestore() {
@@ -611,7 +628,10 @@ window.wizard = function () {
 
                 const result = await res.json();
                 if (result.success) {
-                    markRestoredSetup();
+                    // Alpine keeps hidden steps mounted. Clear before any further
+                    // awaits, including a service-state refresh that might fail.
+                    this.clearRestoreSecrets();
+                    this.history = ['welcome'];
                     try {
                         await this.refreshServiceState();
                     } catch (e) {
@@ -629,8 +649,8 @@ window.wizard = function () {
                     }
                     // A committed restore that then failed is still resumable. Stay on
                     // this step with the real error instead of "No Backup Found".
-                    // Auth/validation failures also stay here; only a missing backup
-                    // file goes to the dedicated "No Backup Found" step.
+                    // Auth/validation failures also stay here; only a missing
+                    // manifest goes to the dedicated "No Backup Found" step.
                     if (!this.serviceState?.has_ongoing_recovery && isMissingBackupError(reason)) {
                         this.goTo('restore-nobackup');
                     }

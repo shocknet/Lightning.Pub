@@ -138,7 +138,7 @@ const testEnrollReplyGateCapsPublishes = (T: StorageTestBase) => {
 
 const testBeaconBuilders = (T: StorageTestBase) => {
     T.d("starting testBeaconBuilders")
-    const app = { name: "wallet", avatar_url: "https://example.com/a.png" } as any
+    const app = { name: "wallet", avatar_url: "https://example.com/a.png", allow_user_creation: true } as any
     const clinkContent = buildClinkBeaconContent({
         app,
         relays: ["wss://relay.lightning.pub"],
@@ -148,6 +148,17 @@ const testBeaconBuilders = (T: StorageTestBase) => {
         description: " Short blurb ",
     })
     T.expect(clinkContent.enroll_difficulty).to.equal(18)
+    T.expect(clinkContent.enroll_state).to.equal('open')
+    const previous = process.env.DISABLE_NEW_ACCOUNTS
+    try {
+        process.env.DISABLE_NEW_ACCOUNTS = 'true'
+        T.expect(buildClinkBeaconContent({ app, relays: [], fees: { serviceFeeFloor: 0, serviceFeeBps: 0 }, enrollPowBits: 0 }).enroll_state).to.equal('closed')
+        process.env.DISABLE_NEW_ACCOUNTS = 'false'
+        T.expect(buildClinkBeaconContent({ app: { ...app, allow_user_creation: false }, relays: [], fees: { serviceFeeFloor: 0, serviceFeeBps: 0 }, enrollPowBits: 0 }).enroll_state).to.equal('invite_only')
+    } finally {
+        if (previous === undefined) delete process.env.DISABLE_NEW_ACCOUNTS
+        else process.env.DISABLE_NEW_ACCOUNTS = previous
+    }
     T.expect(clinkContent.supported_kinds).to.include(CLINK_ENROLL_KIND)
     T.expect(clinkContent.website).to.equal("https://example.com")
     T.expect(clinkContent.description).to.equal("Short blurb")
@@ -176,6 +187,7 @@ const testBeaconBuilders = (T: StorageTestBase) => {
     const parsed = JSON.parse(beacon.content)
     T.expect(parsed.type).to.equal("service")
     T.expect(parsed.enroll_difficulty).to.equal(18)
+    T.expect(parsed.enroll_state).to.equal('open')
     const noOperator = buildServiceBeaconEvent("ab".repeat(32), { type: "service", name: "wallet" }, clinkContent)
     T.expect(noOperator.tags.find(t => t[0] === "operator")).to.equal(undefined)
     T.expect(operatorPubkeyHex("AB".repeat(32))).to.equal("ab".repeat(32))
@@ -375,6 +387,24 @@ const testClinkSettingsLoaded = async (h: Harness) => {
     h.T.d("clink env defaults were loaded via loadEnvs")
 }
 
+const testEnrollNewAccountsEnvDisabled = async (h: Harness) => {
+    h.T.d("starting testEnrollNewAccountsEnvDisabled")
+    const existingPub = enrollPub(1)
+    const newPub = enrollPub(15)
+    const previous = process.env.DISABLE_NEW_ACCOUNTS
+    try {
+        process.env.DISABLE_NEW_ACCOUNTS = "true"
+        const recovered = await h.enroll.doEnroll({}, enrollCtx(h, existingPub))
+        h.T.expect(recovered.res).to.equal("ok")
+        await expectEnrollError(h, () => h.enroll.doEnroll({}, enrollCtx(h, newPub)), 1)
+        h.T.expect(await h.T.storage.applicationStorage.FindNostrAppUser(newPub)).to.equal(null)
+    } finally {
+        if (previous === undefined) delete process.env.DISABLE_NEW_ACCOUNTS
+        else process.env.DISABLE_NEW_ACCOUNTS = previous
+    }
+    h.T.d("DISABLE_NEW_ACCOUNTS denies new enrolls with code 1 while keeping existing recovery")
+}
+
 export default async (T: StorageTestBase) => {
     testNip13Helpers(T)
     testEnrollCreateLimiter(T)
@@ -390,6 +420,7 @@ export default async (T: StorageTestBase) => {
     await testEnrollExpired(h)
     await testEnrollInvalidVersion(h)
     await testEnrollUserCreationDisabled(h)
+    await testEnrollNewAccountsEnvDisabled(h)
     await testEnrollLockedUserDenied(h)
     await testEnrollExistingSkipsRateLimit(h)
     await testEnrollWalletUserKeepsLiveAuth(h)

@@ -20,6 +20,12 @@ export class LspOrder {
     @Column()
     fees: number
 
+    @Column({ default: 0 })
+    funding_deadline: number
+
+    @Column({ default: '' })
+    provider_pubkey: string
+
     @CreateDateColumn()
     created_at: Date
 
