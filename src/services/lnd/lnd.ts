@@ -891,7 +891,7 @@ export default class {
         if (this.liquidProvider.getSettings().useOnlyLiquidityProvider) {
             return { local: 0, remote: 0 }
         }
-        const res = await this.lightning.channelBalance({})
+        const res = await this.lightning.channelBalance({}, DeadLineMetadata())
         const r = res.response
         return { local: r.localBalance ? Number(r.localBalance.sat) : 0, remote: r.remoteBalance ? Number(r.remoteBalance.sat) : 0 }
     }

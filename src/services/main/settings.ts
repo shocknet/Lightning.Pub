@@ -1,5 +1,6 @@
 import { EnvCacher, EnvMustBeNonEmptyString, EnvMustBeInteger, chooseEnv, chooseEnvBool, chooseEnvInt } from '../helpers/envParser.js'
 import { DEFAULT_ENROLL_POW_BITS, ENROLL_MAX_DELTA_MS } from '../CLINK/clinkConstants.js'
+import { DEFAULT_LSP_CHANNEL_THRESHOLD } from "./adminNodeSettings.js"
 import os from 'os'
 import path from 'path'
 import { nip19 } from '@shocknet/clink-sdk'
@@ -189,7 +190,7 @@ export const LoadLSPSettingsFromEnv = (dbEnv: Record<string, string | undefined>
     const olympusServiceUrl = chooseEnv("OLYMPUS_LSP_URL", dbEnv, "https://lsps1.lnolymp.us/api/v1", addToDb)
     const voltageServiceUrl = chooseEnv("VOLTAGE_LSP_URL", dbEnv, "https://lsp.voltageapi.com/api/v1", addToDb)
     const flashsatsServiceUrl = chooseEnv("FLASHSATS_LSP_URL", dbEnv, "https://lsp.flashsats.xyz/lsp/channel", addToDb)
-    const channelThreshold = chooseEnvInt("LSP_CHANNEL_THRESHOLD", dbEnv, 1000000, addToDb)
+    const channelThreshold = chooseEnvInt("LSP_CHANNEL_THRESHOLD", dbEnv, DEFAULT_LSP_CHANNEL_THRESHOLD, addToDb)
     const maxRelativeFee = chooseEnvInt("LSP_MAX_FEE_BPS", dbEnv, 100, addToDb) / 10000
     return { olympusServiceUrl, voltageServiceUrl, channelThreshold, maxRelativeFee, flashsatsServiceUrl }
 

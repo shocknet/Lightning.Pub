@@ -10,7 +10,7 @@ export const ADMIN_TIER2_LIMIT_ENV = "ONCHAIN_TIER2_LIMIT_SATS"
 export const ADMIN_TIER2_CONFS_ENV = "ONCHAIN_TIER2_CONFS"
 export const ADMIN_TIER3_CONFS_ENV = "ONCHAIN_TIER3_CONFS"
 export const MAX_NODE_NAME_LEN = 64
-export const DEFAULT_LSP_CHANNEL_THRESHOLD = 1_000_000
+export const DEFAULT_LSP_CHANNEL_THRESHOLD = 500_000
 export const MAX_LSP_CHANNEL_THRESHOLD = 100_000_000_000
 
 export const isEnvLocked = (key: string) => !!process.env[key]

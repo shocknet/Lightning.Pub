@@ -2,7 +2,7 @@ import { getLogger } from "../helpers/logger.js"
 import { Utils } from "../helpers/utilsWrapper.js"
 import { LiquidityProvider } from "./liquidityProvider.js"
 import LND from "../lnd/lnd.js"
-import { FlashsatsLSP, OlympusLSP, /* VoltageLSP */ } from "../lnd/lsp.js"
+import { FlashsatsLSP, FUNDING_BLOCKS, OlympusLSP } from "../lnd/lsp.js"
 import Storage from '../storage/index.js'
 import { defaultInvoiceExpiry } from "../storage/paymentStorage.js"
 import { RugPullTracker } from "./rugPullTracker.js"
@@ -15,15 +15,13 @@ export class LiquidityManager {
     rugPullTracker: RugPullTracker
     lnd: LND
     olympusLSP: OlympusLSP
-    /* voltageLSP: VoltageLSP */
     flashsatsLSP: FlashsatsLSP
     log = getLogger({ component: "liquidityManager" })
-    channelRequested = false
-    channelRequesting = false
+    private automationRunning = false
+    private nextQuoteAt = 0
     feesPaid = 0
     utils: Utils
-    latestDrain: ({ success: true, amt: number } | { success: false, amt: number, attempt: number, at: Date }) = { success: true, amt: 0 }
-    drainsSkipped = 0
+    private latestDrain = { success: true, amt: 0 }
     constructor(settings: SettingsManager, storage: Storage, utils: Utils, liquidityProvider: LiquidityProvider, lnd: LND, rugPullTracker: RugPullTracker) {
         this.settings = settings
         this.storage = storage
@@ -31,9 +29,8 @@ export class LiquidityManager {
         this.lnd = lnd
         this.rugPullTracker = rugPullTracker
         this.utils = utils
-        this.olympusLSP = new OlympusLSP(settings, lnd, liquidityProvider)
-        /* this.voltageLSP = new VoltageLSP(settings.lspSettings, lnd, liquidityProvider) */
-        this.flashsatsLSP = new FlashsatsLSP(settings, lnd, liquidityProvider)
+        this.olympusLSP = new OlympusLSP(settings, lnd)
+        this.flashsatsLSP = new FlashsatsLSP(settings, lnd)
     }
 
     GetPaidFees = () => {
@@ -41,11 +38,26 @@ export class LiquidityManager {
         return this.feesPaid
     }
 
-    onNewBlock = async () => {
+    onNewBlock = () => this.runAutomation(true)
+    afterInInvoicePaid = () => this.runAutomation(false)
+
+    private async runAutomation(block: boolean) {
+        if (this.automationRunning) return
+        this.automationRunning = true
         try {
-            await this.shouldDrainProvider()
+            if (this.settings.getSettings().liquiditySettings.useOnlyLiquidityProvider || !this.liquidityProvider.IsReady()) return
+            if (block) {
+                // Catch balances left at startup or missed during a relay outage.
+                const state = await this.liquidityProvider.GetUserState()
+                if (state.status === 'ERROR') return
+                if (await this.drainStillPending()) return
+                await this.tryDrainProvider()
+            }
+            await this.orderChannelIfNeeded(block)
         } catch (err: any) {
-            this.log("error in onNewBlock", err.message || err)
+            this.log("liquidity automation failed", err.message || err)
+        } finally {
+            this.automationRunning = false
         }
     }
 
@@ -73,18 +85,6 @@ export class LiquidityManager {
         return 'provider'
     }
 
-    afterInInvoicePaid = async () => {
-        // Skip channel ordering if using only liquidity provider
-        if (this.settings.getSettings().liquiditySettings.useOnlyLiquidityProvider) {
-            return
-        }
-        try {
-            await this.orderChannelIfNeeded()
-        } catch (e: any) {
-            this.log("error ordering channel", e)
-        }
-    }
-
     beforeOutInvoicePayment = async (amount: number, localServiceFee: number): Promise<'lnd' | 'provider'> => {
         const providerReady = this.liquidityProvider.IsReady()
         if (this.settings.getSettings().liquiditySettings.useOnlyLiquidityProvider) {
@@ -105,135 +105,159 @@ export class LiquidityManager {
 
     afterOutInvoicePaid = async () => { }
 
-    shouldDrainProvider = async () => {
-        // Skip draining when bypass is enabled
-        if (this.settings.getSettings().liquiditySettings.useOnlyLiquidityProvider) {
-            return
-        }
-        const maxW = await this.liquidityProvider.GetMaxWithdrawable()
-        const { remote } = await this.lnd.ChannelBalance()
-        const drainable = Math.min(maxW, remote)
-        if (drainable < 500) {
-            return
-        }
-        if (this.latestDrain.success) {
-            if (this.latestDrain.amt === 0) {
-                await this.drainProvider(drainable)
-            } else {
-                await this.drainProvider(Math.min(drainable, this.latestDrain.amt * 2))
-            }
-        } else if (this.latestDrain.attempt * 10 < this.drainsSkipped) {
-            const drain = Math.min(drainable, Math.ceil(this.latestDrain.amt / 2))
-            this.drainsSkipped = 0
-            if (drain < 500) {
-                this.log("drain attempt went below 500 sats, will start again")
-                this.updateLatestDrain(true, 0)
-            } else {
-                await this.drainProvider(drain)
-            }
-        } else {
-            this.drainsSkipped += 1
+    private async paymentState(invoice: string) {
+        try {
+            return await this.liquidityProvider.GetPaymentState(invoice)
+        } catch (err) {
+            if (err instanceof Error && err.message.toLowerCase() === "invoice not found") return null
+            throw err
         }
     }
 
-    drainProvider = async (amt: number) => {
+    private async drainStillPending() {
+        const pub = this.liquidityProvider.GetProviderPubkey()
+        const tracker = await this.storage.liquidityStorage.GetTrackedProvider('lnPub', pub)
+        if (!tracker) return true // Wait for the watchdog to initialize balance tracking.
+        const invoice = tracker.pending_drain_invoice
+        if (!invoice) return false
+        const state = await this.paymentState(invoice)
+        if (state && (!Number.isSafeInteger(state.paid_at_unix) || state.paid_at_unix === 0)) return true
+        if (state && state.paid_at_unix > 0) {
+            await this.settlePayment(invoice, state.amount, state.service_fee)
+            this.latestDrain = { success: true, amt: state.amount }
+        } else {
+            await this.storage.liquidityStorage.SetPendingDrain(pub, invoice, '')
+        }
+        return false
+    }
+
+    private async tryDrainProvider() {
+        const max = this.liquidityProvider.GetMaxWithdrawable()
+        if (!Number.isSafeInteger(max) || max < 500) return
+        const { remote } = await this.lnd.ChannelBalance()
+        const drainable = Math.min(max, remote)
+        if (!Number.isSafeInteger(drainable) || drainable < 500) return
+
+        // Retry once per block. Leave routing headroom after a failed full-size payment.
+        const last = this.latestDrain
+        const target = last.success ? last.amt * 2 : Math.floor(last.amt / 2)
+        await this.drainProvider(target < 500 ? drainable : Math.min(drainable, target))
+    }
+
+    private async drainProvider(amt: number) {
         try {
-            const invoice = await this.lnd.NewInvoice(amt, "liqudity provider drain", defaultInvoiceExpiry, { from: 'system', useProvider: false })
-            const res = await this.liquidityProvider.PayInvoice(invoice.payRequest, amt, 'system')
-            const fees = res.service_fee
-            this.feesPaid += fees
-            this.updateLatestDrain(true, amt)
+            const invoice = await this.lnd.NewInvoice(amt, "liquidity provider drain", defaultInvoiceExpiry, { from: 'system', useProvider: false })
+            await this.storage.liquidityStorage.SetPendingDrain(this.liquidityProvider.GetProviderPubkey(), '', invoice.payRequest)
+            await this.liquidityProvider.PayInvoice(invoice.payRequest, amt, 'system', undefined,
+                (amount, fee) => this.settlePayment(invoice.payRequest, amount, fee))
+            this.latestDrain = { success: true, amt }
         } catch (err: any) {
             this.log("error draining provider balance", err.message || err)
-            this.updateLatestDrain(false, amt)
+            this.latestDrain = { success: false, amt }
         }
     }
 
-    updateLatestDrain = (success: boolean, amt: number) => {
-        if (this.latestDrain.success) {
-            if (success) {
-                this.latestDrain = { success: true, amt }
-            } else {
-                this.latestDrain = { success: false, amt, attempt: 1, at: new Date() }
-            }
-        } else {
-            if (success) {
-                this.latestDrain = { success: true, amt }
-            } else {
-                this.latestDrain = { success: false, amt, attempt: this.latestDrain.attempt + 1, at: new Date() }
-            }
-        }
-    }
-
-
-    shouldOpenChannel = async (): Promise<{ shouldOpen: false } | { shouldOpen: true, maxSpendable: number }> => {
-        // Skip channel operations if using only liquidity provider
-        if (this.settings.getSettings().liquiditySettings.useOnlyLiquidityProvider) {
-            return { shouldOpen: false }
-        }
-        const threshold = this.settings.getSettings().lspSettings.channelThreshold
-        if (threshold === 0) {
-            return { shouldOpen: false }
-        }
+    async shouldOpenChannel() {
+        const { liquiditySettings, lspSettings: { channelThreshold: threshold } } = this.settings.getSettings()
+        const maxSpendable = this.liquidityProvider.GetMaxWithdrawable()
+        if (liquiditySettings.useOnlyLiquidityProvider || threshold <= 0 ||
+            !Number.isSafeInteger(maxSpendable) || maxSpendable < threshold) return { shouldOpen: false } as const
         const { remote } = await this.lnd.ChannelBalance()
-        if (remote > threshold) {
-            return { shouldOpen: false }
-        }
-        const pendingChannels = await this.lnd.ListPendingChannels()
-        if (pendingChannels.pendingOpenChannels.length > 0) {
-            return { shouldOpen: false }
-        }
-        const maxW = await this.liquidityProvider.GetMaxWithdrawable()
-        if (maxW < threshold) {
-            return { shouldOpen: false }
-        }
-        return { shouldOpen: true, maxSpendable: maxW }
+        if (!Number.isSafeInteger(remote) || remote < 0 || remote > threshold || remote >= maxSpendable) return { shouldOpen: false } as const
+        const pending = await this.lnd.ListPendingChannels()
+        if (pending.pendingOpenChannels.length) return { shouldOpen: false } as const
+        return { shouldOpen: true, maxSpendable } as const
     }
 
-    orderChannelIfNeeded = async () => {
-        const existingOrder = await this.storage.liquidityStorage.GetLatestLspOrder()
-        if (existingOrder && existingOrder.created_at > new Date(Date.now() - 20 * 60 * 1000)) {
-            this.log("most recent lsp order is less than 20 minutes old")
-            return
-        }
-        const shouldOpen = await this.shouldOpenChannel()
-        if (!shouldOpen.shouldOpen) {
-            return
-        }
-        if (this.channelRequested || this.channelRequesting) {
-            return
-        }
-        this.channelRequesting = true
-        this.log("requesting channel from lsp")
-        const olympusOk = await this.olympusLSP.requestChannel(shouldOpen.maxSpendable)
-        if (olympusOk) {
-            this.log("requested channel from olympus")
-            this.channelRequested = true
-            this.channelRequesting = false
-            this.feesPaid += olympusOk.fees
-            await this.storage.liquidityStorage.SaveLspOrder({ service_name: 'olympus', invoice: olympusOk.invoice, total_paid: olympusOk.totalSats, order_id: olympusOk.orderId, fees: olympusOk.fees })
-            return
-        }
-        /* const voltageOk = await this.voltageLSP.requestChannel(shouldOpen.maxSpendable)
-        if (voltageOk) {
-            this.log("requested channel from voltage")
-            this.channelRequested = true
-            this.channelRequesting = false
-            this.feesPaid += voltageOk.fees
-            await this.storage.liquidityStorage.SaveLspOrder({ service_name: 'voltage', invoice: voltageOk.invoice, total_paid: voltageOk.totalSats, order_id: voltageOk.orderId, fees: voltageOk.fees })
-            return
-        } */
+    private async settlePayment(invoice: string, amount: number, serviceFee: number, orderId?: number) {
+        const total = amount + serviceFee
+        if (!Number.isSafeInteger(amount) || amount <= 0 || !Number.isSafeInteger(serviceFee) || serviceFee < 0 ||
+            !Number.isSafeInteger(total)) throw new Error("invalid provider payment amounts")
+        await this.storage.StartTransaction(async tx => {
+            if (orderId !== undefined) {
+                await this.storage.liquidityStorage.MarkLspOrderPaid(orderId, amount, total, tx)
+            } else {
+                await this.storage.liquidityStorage.SetPendingDrain(this.liquidityProvider.GetProviderPubkey(), invoice, '', tx)
+            }
+            await this.liquidityProvider.SettleProviderPayment(invoice, total, tx)
+        }, "settle automated provider payment")
+        this.liquidityProvider.MarkProviderPaymentSettled(invoice)
+        this.feesPaid += orderId === undefined ? serviceFee : total
+    }
 
-        const flashsatsOk = await this.flashsatsLSP.requestChannel(shouldOpen.maxSpendable)
-        if (flashsatsOk) {
-            this.log("requested channel from flashsats")
-            this.channelRequested = true
-            this.channelRequesting = false
-            this.feesPaid += flashsatsOk.fees
-            await this.storage.liquidityStorage.SaveLspOrder({ service_name: 'flashsats', invoice: flashsatsOk.invoice, total_paid: flashsatsOk.totalSats, order_id: flashsatsOk.orderId, fees: flashsatsOk.fees })
+    private async previousOrderBlocksPurchase(eligible: boolean) {
+        const order = await this.storage.liquidityStorage.GetLatestLspOrder()
+        if (!order) return false
+        if (order.total_paid === 0 && order.provider_pubkey === this.liquidityProvider.GetProviderPubkey()) {
+            // A missing invoice may be a delayed request. A pending or unreachable
+            // provider is not evidence of failure, even after the funding window.
+            const state = await this.paymentState(order.invoice)
+            if (state) {
+                if (!Number.isSafeInteger(state.paid_at_unix)) return true
+                if (state.paid_at_unix < 0) return false
+                if (state.paid_at_unix > 0) {
+                    await this.settlePayment(order.invoice, state.amount, state.service_fee, order.serial_id)
+                }
+                return true
+            }
+        }
+        if (!eligible || Date.now() - new Date(order.created_at).getTime() < 20 * 60_000) return true
+        if (!order.funding_deadline) return false // Pre-upgrade order
+        const { blockHeight } = await this.lnd.GetInfo()
+        if (blockHeight <= order.funding_deadline) return true
+        if (!order.total_paid) return false
+
+        // Do not keep paying for an undelivered channel. The high 24 bits of
+        // a confirmed short channel ID encode its funding block.
+        const fundedSinceOrder = ({ chanId }: { chanId: string }) => {
+            const height = Number(BigInt(chanId) >> 40n)
+            return height > order.funding_deadline - FUNDING_BLOCKS && height <= blockHeight
+        }
+        if ((await this.lnd.ListChannels()).channels.some(fundedSinceOrder)) return false
+        if ((await this.lnd.ListClosedChannels()).channels.some(fundedSinceOrder)) return false
+        this.log("waiting for evidence of channel funding after paid LSP order", order.order_id)
+        return true
+    }
+
+    private async orderChannelIfNeeded(block: boolean) {
+        const eligibility = Date.now() >= this.nextQuoteAt && await this.shouldOpenChannel()
+        if (!eligibility || !eligibility.shouldOpen) {
+            // An interrupted payment may have taken us below threshold.
+            if (block) await this.previousOrderBlocksPurchase(false)
             return
         }
-        this.channelRequesting = false
-        this.log("no channel requested")
+        // Avoid hammering a failing LSP on every incoming invoice.
+        this.nextQuoteAt = Date.now() + 60_000
+        if (await this.previousOrderBlocksPurchase(true)) return
+        const tracker = await this.storage.liquidityStorage.GetTrackedProvider('lnPub', this.liquidityProvider.GetProviderPubkey())
+        if (!tracker || tracker.pending_drain_invoice) return
+        const balance = this.liquidityProvider.GetLatestBalance()
+        const channelSize = Math.ceil(balance * 1.25)
+        if (!Number.isSafeInteger(channelSize) || channelSize <= 0) return
+        for (const [service, lsp] of [['olympus', this.olympusLSP], ['flashsats', this.flashsatsLSP]] as const) {
+            let quote
+            try {
+                quote = await lsp.quoteChannel(eligibility.maxSpendable, channelSize)
+            } catch (err: any) {
+                this.log("LSP quote failed", service, err.message || err)
+                continue
+            }
+            if (!quote) continue
+            // Balances, pending channels and admin settings can change during the quote.
+            const { blockHeight, syncedToChain } = await this.lnd.GetInfo()
+            if (!syncedToChain || !Number.isSafeInteger(blockHeight) || blockHeight <= 0) return
+            const current = await this.shouldOpenChannel()
+            if (!current.shouldOpen || quote.totalSats > current.maxSpendable ||
+                this.liquidityProvider.GetLatestBalance() !== balance) return
+            const order = await this.storage.liquidityStorage.SaveLspOrder({
+                funding_deadline: blockHeight + FUNDING_BLOCKS, provider_pubkey: this.liquidityProvider.GetProviderPubkey(),
+                service_name: service, invoice: quote.invoice, order_id: quote.orderId, total_paid: 0, fees: 0
+            })
+            // Never fall through to another LSP after a payment attempt.
+            await this.liquidityProvider.PayInvoice(quote.invoice, quote.totalSats, 'system', undefined,
+                (amount, fee) => this.settlePayment(order.invoice, amount, fee, order.serial_id))
+            this.log("requested channel", service, channelSize)
+            return
+        }
     }
 }

@@ -1682,7 +1682,7 @@ const testRestoreReloadsLiveSettings = async (T: StorageTestBase) => {
         await writeLocalBackup(T, dir, 4)
         const destSettings = new SettingsManager(dest)
         await destSettings.InitSettings()
-        T.expect(destSettings.getSettings().lspSettings.channelThreshold).to.equal(1_000_000)
+        T.expect(destSettings.getSettings().lspSettings.channelThreshold).to.equal(500_000)
         T.expect(destSettings.getSettings().lndSettings.tier1Confs).to.equal(1)
         const unlocker = {
             WalletExists: async () => false,

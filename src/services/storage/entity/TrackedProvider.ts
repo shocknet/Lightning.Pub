@@ -21,6 +21,9 @@ export class TrackedProvider {
     @Column({ default: 0 })
     latest_checked_height: number
 
+    @Column({ default: '' })
+    pending_drain_invoice: string
+
     @CreateDateColumn()
     created_at: Date
 

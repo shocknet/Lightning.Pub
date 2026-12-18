@@ -218,9 +218,10 @@ export default class {
             .catch(err => log(ERROR, "failed to delete expired transaction swaps", err.message || err))
         this.storage.paymentStorage.DeleteExpiredInvoiceSwaps(height, undefined, undefined, this.adminManager.swaps.isSwapActive)
             .catch(err => log(ERROR, "failed to delete expired invoice swaps", err.message || err))
+        // A slow provider or LSP must not delay transaction confirmations.
+        if (!skipMetrics) void this.liquidityManager.onNewBlock()
         try {
             confirmed = await this.paymentManager.CheckNewlyConfirmedTxs()
-            await this.liquidityManager.onNewBlock()
         } catch (err: any) {
             log(ERROR, "failed to check transactions after new block", err.message || err)
             return
