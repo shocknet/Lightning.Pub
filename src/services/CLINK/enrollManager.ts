@@ -3,6 +3,7 @@ import { ERROR, getLogger } from "../helpers/logger.js"
 import SettingsManager from "../main/settingsManager.js"
 import { BackupManager } from "../backup/backupManager.js"
 import { encodeDefaultClinkPointers } from "./clinkPointers.js"
+import { EnvCanBeBoolean } from "../helpers/envParser.js"
 import { enrollPowSatisfied } from "../helpers/nip13.js"
 import { ClinkCtx, clinkVersionFromTags } from "./clinkTypes.js"
 import { ClinkRateLimiter } from "./clinkRateLimit.js"
@@ -51,7 +52,7 @@ export class EnrollManager {
         if (!enrollPowSatisfied(ctx.eventId, ctx.tags, powBits)) {
             this.deny(5, { required_difficulty: powBits })
         }
-        if (!app.allow_user_creation) {
+        if (!app.allow_user_creation || EnvCanBeBoolean("DISABLE_NEW_ACCOUNTS")) {
             this.deny(1)
         }
         const createRate = this.limiter.tryAdd("create")

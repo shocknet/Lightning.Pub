@@ -387,6 +387,24 @@ const testClinkSettingsLoaded = async (h: Harness) => {
     h.T.d("clink env defaults were loaded via loadEnvs")
 }
 
+const testEnrollNewAccountsEnvDisabled = async (h: Harness) => {
+    h.T.d("starting testEnrollNewAccountsEnvDisabled")
+    const existingPub = enrollPub(1)
+    const newPub = enrollPub(15)
+    const previous = process.env.DISABLE_NEW_ACCOUNTS
+    try {
+        process.env.DISABLE_NEW_ACCOUNTS = "true"
+        const recovered = await h.enroll.doEnroll({}, enrollCtx(h, existingPub))
+        h.T.expect(recovered.res).to.equal("ok")
+        await expectEnrollError(h, () => h.enroll.doEnroll({}, enrollCtx(h, newPub)), 1)
+        h.T.expect(await h.T.storage.applicationStorage.FindNostrAppUser(newPub)).to.equal(null)
+    } finally {
+        if (previous === undefined) delete process.env.DISABLE_NEW_ACCOUNTS
+        else process.env.DISABLE_NEW_ACCOUNTS = previous
+    }
+    h.T.d("DISABLE_NEW_ACCOUNTS denies new enrolls with code 1 while keeping existing recovery")
+}
+
 export default async (T: StorageTestBase) => {
     testNip13Helpers(T)
     testEnrollCreateLimiter(T)
@@ -402,6 +420,7 @@ export default async (T: StorageTestBase) => {
     await testEnrollExpired(h)
     await testEnrollInvalidVersion(h)
     await testEnrollUserCreationDisabled(h)
+    await testEnrollNewAccountsEnvDisabled(h)
     await testEnrollLockedUserDenied(h)
     await testEnrollExistingSkipsRateLimit(h)
     await testEnrollWalletUserKeepsLiveAuth(h)
