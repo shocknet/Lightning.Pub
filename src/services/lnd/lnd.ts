@@ -82,6 +82,19 @@ export type LndHooks = {
 
 
 
+export function invoiceCollectedSats(invoice: { state: Invoice_InvoiceState; amtPaidSat: bigint | number }): number | null {
+    const paid = Number(invoice.amtPaidSat)
+    if (invoice.state === Invoice_InvoiceState.SETTLED) {
+        return paid
+    }
+    // LND v0.22 (PR #11555): partial MPP that released preimage and failed a child HTLC
+    // transitions to CANCELED while retaining the collected HTLCs in amtPaidSat.
+    if (invoice.state === Invoice_InvoiceState.CANCELED && paid > 0) {
+        return paid
+    }
+    return null
+}
+
 export type LndAddress = { address: string, change: boolean }
 export default class {
     lightning: LightningClient
@@ -736,9 +749,16 @@ export default class {
             addIndex: 0n,
         }, { abort: this.abortController.signal })
         stream.responses.onMessage(invoice => {
-            if (invoice.state === Invoice_InvoiceState.SETTLED) {
-                this.latestKnownSettleIndex = Number(invoice.settleIndex)
-                this.invoicePaidCb(invoice.paymentRequest, Number(invoice.amtPaidSat), 'lnd')
+            const collected = invoiceCollectedSats(invoice)
+            if (collected !== null) {
+                const settleIdx = Number(invoice.settleIndex)
+                if (settleIdx > this.latestKnownSettleIndex) {
+                    this.latestKnownSettleIndex = settleIdx
+                }
+                if (invoice.state === Invoice_InvoiceState.CANCELED) {
+                    this.log(INFO, "Partial MPP invoice canceled with collected funds; crediting amtPaidSat", { amtPaidSat: collected })
+                }
+                this.invoicePaidCb(invoice.paymentRequest, collected, 'lnd')
             }
         })
         let restarted = false
