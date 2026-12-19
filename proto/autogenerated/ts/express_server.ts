@@ -471,18 +471,6 @@ export default (methods: Types.ServerMethods, opts: ServerOptions) => {
                                 callsMetrics.push({ ...opInfo, ...opStats, ...ctx })
                             }
                             break
-                        case 'EnrollAdminToken':
-                            if (!methods.EnrollAdminToken) {
-                                throw new Error('method EnrollAdminToken not found' )
-                            } else {
-                                const error = Types.EnrollAdminTokenRequestValidate(operation.req)
-                                opStats.validate = process.hrtime.bigint()
-                                if (error !== null) throw error
-                                await methods.EnrollAdminToken({...operation, ctx, requestContext}); responses.push({ status: 'OK' })
-                                opStats.handle = process.hrtime.bigint()
-                                callsMetrics.push({ ...opInfo, ...opStats, ...ctx })
-                            }
-                            break
                         case 'EnrollMessagingToken':
                             if (!methods.EnrollMessagingToken) {
                                 throw new Error('method EnrollMessagingToken not found' )
@@ -952,7 +940,7 @@ export default (methods: Types.ServerMethods, opts: ServerOptions) => {
         const requestContext = createRequestContext(req, res)
         try {
             if (!methods.EnrollAdminToken) throw new Error('method: EnrollAdminToken is not implemented')
-            const authContext = await opts.UserAuthGuard(req.headers['authorization'], requestContext)
+            const authContext = await opts.GuestWithPubAuthGuard(req.headers['authorization'], requestContext)
             authCtx = authContext
             stats.guard = process.hrtime.bigint()
             const request = req.body
@@ -2692,6 +2680,29 @@ export default (methods: Types.ServerMethods, opts: ServerOptions) => {
             const query = req.query
             const params = req.params
              await methods.SetMockInvoiceAsPaid({rpcName:'SetMockInvoiceAsPaid', ctx:authContext , req: request, requestContext})
+            stats.handle = process.hrtime.bigint()
+            res.json({status: 'OK'})
+            opts.metricsCallback([{ ...info, ...stats, ...authContext }])
+        } catch (ex) { const e = ex as any; logErrorAndReturnResponse(e, e.message || e, res, logger, { ...info, ...stats, ...authCtx }, opts.metricsCallback); if (opts.throwErrors) throw e }
+    })
+    if (!opts.allowNotImplementedMethods && !methods.SetUserInvited) throw new Error('method: SetUserInvited is not implemented')
+    app.post('/api/admin/user/invited', json(), urlencoded({ extended: true }), async (req, res) => {
+        const info: Types.RequestInfo = { rpcName: 'SetUserInvited', batch: false, nostr: false, batchSize: 0}
+        const stats: Types.RequestStats = { startMs:req.startTimeMs || 0, start:req.startTime || 0n, parse: process.hrtime.bigint(), guard: 0n, validate: 0n, handle: 0n }
+        let authCtx: Types.AuthContext = {}
+        const requestContext = createRequestContext(req, res)
+        try {
+            if (!methods.SetUserInvited) throw new Error('method: SetUserInvited is not implemented')
+            const authContext = await opts.AdminAuthGuard(req.headers['authorization'], requestContext)
+            authCtx = authContext
+            stats.guard = process.hrtime.bigint()
+            const request = req.body
+            const error = Types.SetUserInvitedRequestValidate(request)
+            stats.validate = process.hrtime.bigint()
+            if (error !== null) return logErrorAndReturnResponse(error, 'invalid request body', res, logger, { ...info, ...stats, ...authContext }, opts.metricsCallback)
+            const query = req.query
+            const params = req.params
+             await methods.SetUserInvited({rpcName:'SetUserInvited', ctx:authContext , req: request, requestContext})
             stats.handle = process.hrtime.bigint()
             res.json({status: 'OK'})
             opts.metricsCallback([{ ...info, ...stats, ...authContext }])

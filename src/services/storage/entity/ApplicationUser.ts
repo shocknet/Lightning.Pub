@@ -32,6 +32,9 @@ export class ApplicationUser {
     @Column({ default: false })
     owner_only_clink: boolean
 
+    @Column({ default: false })
+    invited: boolean
+
     @CreateDateColumn()
     created_at: Date
 

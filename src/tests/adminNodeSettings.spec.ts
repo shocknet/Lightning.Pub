@@ -133,12 +133,12 @@ const testPolarityHelpers = (T: StorageTestBase) => {
     T.d("automation on means disableLiquidityProvider is false")
 }
 
-const testDefaultAutomationOn = async (h: Harness) => {
-    h.T.d("starting testDefaultAutomationOn")
+const testDefaultAutomationOff = async (h: Harness) => {
+    h.T.d("starting testDefaultAutomationOff")
     const disable = h.settings.getSettings().liquiditySettings.disableLiquidityProvider
-    h.T.expect(disable).to.equal(false)
-    h.T.expect(automationEnabled(disable)).to.equal(true)
-    h.T.d("no env set: automation defaults on")
+    h.T.expect(disable).to.equal(true)
+    h.T.expect(automationEnabled(disable)).to.equal(false)
+    h.T.d("no env set: automation defaults off without PROVIDER_NPROFILE")
 }
 
 const testWizardConfiguredPersists = async (h: Harness) => {
@@ -156,13 +156,13 @@ const testWizardConfiguredPersists = async (h: Harness) => {
 
 const testToggleAutomationPersists = async (h: Harness) => {
     h.T.d("starting testToggleAutomationPersists")
-    const off = await h.settings.updateDisableLiquidityProvider(disableLiquidityFromAutomation(false))
-    h.T.expect(off).to.equal(true)
-    h.T.expect(automationEnabled(h.settings.getSettings().liquiditySettings.disableLiquidityProvider)).to.equal(false)
-
     const on = await h.settings.updateDisableLiquidityProvider(disableLiquidityFromAutomation(true))
     h.T.expect(on).to.equal(true)
     h.T.expect(automationEnabled(h.settings.getSettings().liquiditySettings.disableLiquidityProvider)).to.equal(true)
+
+    const off = await h.settings.updateDisableLiquidityProvider(disableLiquidityFromAutomation(false))
+    h.T.expect(off).to.equal(true)
+    h.T.expect(automationEnabled(h.settings.getSettings().liquiditySettings.disableLiquidityProvider)).to.equal(false)
     h.T.d("toggling use-automation writes the inverted disable flag")
 }
 
@@ -459,11 +459,42 @@ const testConcurrentRenamesStayConsistent = async (h: AdminHarness) => {
     h.T.d("concurrent renames leave the app row and DEFAULT_APP_NAME matched")
 }
 
+const testEnrollStatePersistsAndEnvLocks = async (h: AdminHarness) => {
+    h.T.d("starting testEnrollStatePersistsAndEnvLocks")
+    const base = await h.admin.GetAdminNodeSettings()
+    const updatedClosed = await h.admin.UpdateAdminNodeSettings({ ...base, enroll_state: "closed" })
+    h.T.expect(updatedClosed.enroll_state).to.equal("closed")
+
+    const updatedInvite = await h.admin.UpdateAdminNodeSettings({ ...updatedClosed, enroll_state: "invite_only" })
+    h.T.expect(updatedInvite.enroll_state).to.equal("invite_only")
+
+    const updatedOpen = await h.admin.UpdateAdminNodeSettings({ ...updatedInvite, enroll_state: "open" })
+    h.T.expect(updatedOpen.enroll_state).to.equal("open")
+
+    const previous = process.env.DISABLE_NEW_ACCOUNTS
+    process.env.DISABLE_NEW_ACCOUNTS = "true"
+    try {
+        const locked = await h.admin.GetAdminNodeSettings()
+        h.T.expect(locked.enroll_state_env_locked).to.equal(true)
+        let threw = false
+        try {
+            await h.admin.UpdateAdminNodeSettings({ ...locked, enroll_state: "closed" })
+        } catch {
+            threw = true
+        }
+        h.T.expect(threw).to.equal(true)
+    } finally {
+        if (previous === undefined) delete process.env.DISABLE_NEW_ACCOUNTS
+        else process.env.DISABLE_NEW_ACCOUNTS = previous
+    }
+    h.T.d("enroll_state updates and env lock enforced")
+}
+
 export default async (T: StorageTestBase) => {
     testPolarityHelpers(T)
     testRemoteBackupMapping(T)
     const h = await setupHarness(T)
-    await testDefaultAutomationOn(h)
+    await testDefaultAutomationOff(h)
     await testWizardConfiguredPersists(h)
     await testToggleAutomationPersists(h)
     await testEnvLockRefusesDisable(h)
@@ -483,6 +514,7 @@ export default async (T: StorageTestBase) => {
         await testWizardAvatarUpdatesWithoutRename(adminH)
         await testRemoteBackupPersists(adminH)
         await testRemoteBackupEnvLock(adminH)
+        await testEnrollStatePersistsAndEnvLocks(adminH)
     } finally {
         adminH.admin.Stop()
     }

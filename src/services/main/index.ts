@@ -78,6 +78,8 @@ export default class {
         this.utils = utils
         this.unlocker = unlocker
         this.backupManager = backupManager
+        this.storage.applicationStorage.isNewAccountsDisabled = () => this.settings.getSettings().serviceSettings.disableNewAccounts
+        this.storage.applicationStorage.isRequireInviteToReceive = () => this.settings.getSettings().serviceSettings.requireInviteToReceive
         const updateProviderBalance = async (b: number, tx?: string) => {
             await this.storage.liquidityStorage.IncrementTrackedProviderBalance('lnPub', settings.getSettings().liquiditySettings.liquidityProviderPub, b, tx)
             this.backupManager.notifyBackupTable('tracked_providers')

@@ -221,6 +221,9 @@ export default (mainHandler: Main): Types.ServerMethods => {
         GetUsersAdminInfo: async ({ ctx, req }) => {
             return mainHandler.appUserManager.GetUsersAdminInfo(req)
         },
+        SetUserInvited: async ({ req }) => {
+            await mainHandler.appUserManager.SetUserInvited(req)
+        },
         AdminSendUserToUser: async ({ req }) => {
             const err = Types.AdminSendUserToUserRequestValidate(req, {
                 from_user_id_CustomCheck: id => id !== '',
@@ -520,7 +523,7 @@ export default (mainHandler: Main): Types.ServerMethods => {
                 admin_token_CustomCheck: token => token !== ''
             })
             if (err != null) throw new Error(err.message)
-            return mainHandler.adminManager.PromoteUserToAdmin(ctx.app_id, ctx.app_user_id, req.admin_token)
+            return mainHandler.adminManager.PromoteUserToAdmin(ctx.app_id, ctx.pub, req.admin_token)
         },
         CreateOneTimeInviteLink: async ({ ctx, req }) => {
             const err = Types.CreateOneTimeInviteLinkRequestValidate(req, {

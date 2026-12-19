@@ -8,6 +8,7 @@ import { getLogger } from '../helpers/logger.js'
 import SettingsManager from './settingsManager.js'
 import { BackupManager } from '../backup/backupManager.js'
 import { assertCallbackUrlAllowed } from '../helpers/safeOutboundFetch.js'
+import { EnvCanBeBoolean } from '../helpers/envParser.js'
 import { clampPageLimit, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from '../helpers/pageLimit.js'
 import { pickDefaultApp } from './adminNodeSettings.js'
 import { Application } from '../storage/entity/Application.js'
@@ -17,6 +18,7 @@ function appUserAdminInfo(appUser: {
     nostr_public_key?: string
     callback_url: string
     topic_id: string
+    invited?: boolean
     application?: { name: string }
 }): Types.AppUserAdminInfo {
     return {
@@ -24,6 +26,7 @@ function appUserAdminInfo(appUser: {
         npub: appUser.nostr_public_key || "",
         has_callback_url: appUser.callback_url !== "",
         has_topic_id: appUser.topic_id !== "",
+        invited: Boolean(appUser.invited),
         ...(appUser.application ? { app_name: appUser.application.name } : {}),
     }
 }
@@ -123,6 +126,12 @@ export default class {
         }
         const nostrSettings = this.settings.getSettings().nostrRelaySettings
         const { max, serviceFeeFloor, serviceFeeBps } = this.applicationManager.paymentManager.GetMaxPayableInvoice(user.balance_sats)
+        let canReceiveLightning: boolean | undefined
+        try {
+            canReceiveLightning = await this.applicationManager.paymentManager.liquidityManager.canReceiveLightning()
+        } catch {
+            canReceiveLightning = undefined
+        }
         return {
             userId: ctx.user_id,
             balance: user.balance_sats,
@@ -134,8 +143,15 @@ export default class {
             ...encodeDefaultClinkPointers(app.nostr_public_key!, nostrSettings.relays[0], appUser.identifier),
             callback_url: appUser.callback_url,
             bridge_url: this.settings.getSettings().serviceSettings.bridgeUrl,
-            topic_id: appUser.topic_id
+            topic_id: appUser.topic_id,
+            ...(canReceiveLightning !== undefined ? { can_receive_lightning: canReceiveLightning } : {}),
+            receive_disabled: this.isReceiveDisabled(appUser),
         }
+    }
+
+    private isReceiveDisabled(appUser: { invited?: boolean }): boolean {
+        const requireInvite = this.settings.getSettings().serviceSettings.requireInviteToReceive || EnvCanBeBoolean("REQUIRE_INVITE_TO_RECEIVE")
+        return requireInvite && !appUser.invited
     }
 
     async UpdateCallbackUrl(ctx: Types.UserContext, req: Types.CallbackUrl): Promise<Types.CallbackUrl> {
@@ -208,6 +224,14 @@ export default class {
         }))
 
         return { users: usersInfo, total }
+    }
+
+    async SetUserInvited(req: Types.SetUserInvitedRequest): Promise<void> {
+        if (!req.user_id?.trim()) {
+            throw new Error("user_id is required")
+        }
+        await this.storage.applicationStorage.SetUserInvited(req.user_id.trim(), Boolean(req.invited))
+        void this.backupManager.notifyBackupTable('application_users')
     }
 
     async CleanupInactiveUsers() {

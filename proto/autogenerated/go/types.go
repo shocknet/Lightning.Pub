@@ -162,6 +162,8 @@ type AdminNodeSettings struct {
 	Automate_liquidity            bool          `json:"automate_liquidity"`
 	Automate_liquidity_env_locked bool          `json:"automate_liquidity_env_locked"`
 	Avatar_url                    string        `json:"avatar_url"`
+	Enroll_state                  string        `json:"enroll_state"`
+	Enroll_state_env_locked       bool          `json:"enroll_state_env_locked"`
 	Lsp_channel_threshold         int64         `json:"lsp_channel_threshold"`
 	Lsp_threshold_env_locked      bool          `json:"lsp_threshold_env_locked"`
 	Node_name                     string        `json:"node_name"`
@@ -231,6 +233,7 @@ type AppUserAdminInfo struct {
 	App_user_id      string `json:"app_user_id"`
 	Has_callback_url bool   `json:"has_callback_url"`
 	Has_topic_id     bool   `json:"has_topic_id"`
+	Invited          bool   `json:"invited"`
 	Npub             string `json:"npub"`
 }
 type Application struct {
@@ -980,6 +983,10 @@ type SetMockInvoiceAsPaidRequest struct {
 	Amount  int64  `json:"amount"`
 	Invoice string `json:"invoice"`
 }
+type SetUserInvitedRequest struct {
+	Invited bool   `json:"invited"`
+	User_id string `json:"user_id"`
+}
 type SingleMetricReq struct {
 	App_id       string           `json:"app_id"`
 	Metric_type  SingleMetricType `json:"metric_type"`
@@ -1055,6 +1062,7 @@ type TxSwapsList struct {
 type UpdateAdminNodeSettingsRequest struct {
 	Automate_liquidity    bool          `json:"automate_liquidity"`
 	Avatar_url            string        `json:"avatar_url"`
+	Enroll_state          string        `json:"enroll_state"`
 	Lsp_channel_threshold int64         `json:"lsp_channel_threshold"`
 	Node_name             string        `json:"node_name"`
 	Remote_backup         *RemoteBackup `json:"remote_backup"`
@@ -1109,12 +1117,14 @@ type UserInfo struct {
 	Balance               int64  `json:"balance"`
 	Bridge_url            string `json:"bridge_url"`
 	Callback_url          string `json:"callback_url"`
+	Can_receive_lightning bool   `json:"can_receive_lightning"`
 	Max_withdrawable      int64  `json:"max_withdrawable"`
 	Ndebit                string `json:"ndebit"`
 	Network_max_fee_bps   int64  `json:"network_max_fee_bps"`
 	Network_max_fee_fixed int64  `json:"network_max_fee_fixed"`
 	Nmanage               string `json:"nmanage"`
 	Noffer                string `json:"noffer"`
+	Receive_disabled      bool   `json:"receive_disabled"`
 	Service_fee_bps       int64  `json:"service_fee_bps"`
 	Topic_id              string `json:"topic_id"`
 	Userid                string `json:"userId"`

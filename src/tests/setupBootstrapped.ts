@@ -16,6 +16,7 @@ export const initBootstrappedInstance = async (T: TestBase) => {
     const thirdNodeSettings = LoadCarolLndSettingsFromEnv()
     settingsManager.OverrideTestSettings(s => {
         s.backupSettings.remote = 'disabled'
+        s.liquiditySettings.disableLiquidityProvider = false
         s.liquiditySettings.useOnlyLiquidityProvider = true
         s.liquiditySettings.liquidityProviderPub = T.app.publicKey
         s.lndNodeSettings = thirdNodeSettings
@@ -44,12 +45,16 @@ export const initBootstrappedInstance = async (T: TestBase) => {
         bootstrapped.liquidityProvider.onEvent(res, data.pub)
     })
     bootstrapped.liquidityProvider.setNostrInfo({ localId: `client_${localProviderClient.appId}`, localPubkey: localProviderClient.publicKey })
-    await new Promise<void>(res => {
+    await new Promise<void>((res, rej) => {
+        const deadline = Date.now() + 30_000
         const interval = setInterval(async () => {
             const canHandle = bootstrapped.liquidityProvider.IsReady()
             if (canHandle) {
                 clearInterval(interval)
                 res()
+            } else if (Date.now() > deadline) {
+                clearInterval(interval)
+                rej(new Error("timed out waiting for provider to become ready"))
             } else {
                 console.log("waiting for provider to be able to handle the request")
             }

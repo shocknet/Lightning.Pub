@@ -249,8 +249,8 @@ export default (params: NostrClientParams,  send: (to:string, message: NostrRequ
         return { status: 'ERROR', reason: 'invalid response' }
     },
     EnrollAdminToken: async (request: Types.EnrollAdminTokenRequest): Promise<ResultError | ({ status: 'OK' })> => {
-        const auth = await params.retrieveNostrUserAuth()
-        if (auth === null) throw new Error('retrieveNostrUserAuth() returned null')
+        const auth = await params.retrieveNostrGuestWithPubAuth()
+        if (auth === null) throw new Error('retrieveNostrGuestWithPubAuth() returned null')
         const nostrRequest: NostrRequest = {}
         nostrRequest.body = request
         const data = await send(params.pubDestination, {rpcName:'EnrollAdminToken',authIdentifier:auth, ...nostrRequest }) 
@@ -1127,6 +1127,18 @@ export default (params: NostrClientParams,  send: (to:string, message: NostrRequ
         const nostrRequest: NostrRequest = {}
         nostrRequest.body = request
         const data = await send(params.pubDestination, {rpcName:'RespondToDebit',authIdentifier:auth, ...nostrRequest }) 
+        if (data.status === 'ERROR' && typeof data.reason === 'string') return data
+        if (data.status === 'OK') { 
+            return data
+        }
+        return { status: 'ERROR', reason: 'invalid response' }
+    },
+    SetUserInvited: async (request: Types.SetUserInvitedRequest): Promise<ResultError | ({ status: 'OK' })> => {
+        const auth = await params.retrieveNostrAdminAuth()
+        if (auth === null) throw new Error('retrieveNostrAdminAuth() returned null')
+        const nostrRequest: NostrRequest = {}
+        nostrRequest.body = request
+        const data = await send(params.pubDestination, {rpcName:'SetUserInvited',authIdentifier:auth, ...nostrRequest }) 
         if (data.status === 'ERROR' && typeof data.reason === 'string') return data
         if (data.status === 'OK') { 
             return data

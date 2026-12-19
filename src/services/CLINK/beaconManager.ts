@@ -74,6 +74,7 @@ export class BeaconManager {
             enrollPowBits: nostr.enrollPowBits,
             website: nostr.beaconWebsite,
             description: nostr.beaconDescription,
+            disableNewAccounts: this.settings.getSettings().serviceSettings.disableNewAccounts,
         })
         const operatorHex = operatorPubkeyHex(nostr.operatorNpub)
         this.utils.nostrSender.Send(sender, {
@@ -108,7 +109,9 @@ export const buildClinkBeaconContent = (args: {
     enrollPowBits: number
     website?: string
     description?: string
+    disableNewAccounts?: boolean
 }): ClinkBeaconContent => {
+    const disabled = args.disableNewAccounts ?? EnvCanBeBoolean('DISABLE_NEW_ACCOUNTS')
     const content: ClinkBeaconContent = {
         name: args.app.name,
         relays: args.relays,
@@ -117,7 +120,7 @@ export const buildClinkBeaconContent = (args: {
             serviceFeeBps: args.fees.serviceFeeBps,
         },
         supported_kinds: [...CLINK_SUPPORTED_KINDS],
-        enroll_state: EnvCanBeBoolean('DISABLE_NEW_ACCOUNTS') ? 'closed' : args.app.allow_user_creation ? 'open' : 'invite_only',
+        enroll_state: disabled ? 'closed' : args.app.allow_user_creation ? 'open' : 'invite_only',
     }
     const website = args.website?.trim()
     const description = args.description?.trim()

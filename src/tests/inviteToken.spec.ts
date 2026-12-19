@@ -111,6 +111,32 @@ export default async (T: StorageTestBase) => {
         await expectThrowsAsync(consume(h, invite.inviteToken, nostrPub(8)), disabled)
         T.expect(await tokenUsed(h, invite.inviteToken)).to.equal(false)
         T.expect(await apps.FindNostrAppUser(nostrPub(8))).to.equal(null)
+
+        // Existing uninvited user can still unlock receives with an invite token when REQUIRE_INVITE_TO_RECEIVE=true.
+        const prevRequireInvite = process.env.REQUIRE_INVITE_TO_RECEIVE
+        try {
+            process.env.REQUIRE_INVITE_TO_RECEIVE = 'true'
+            const unlockInvite = await addInvite(h)
+            const beforeUnlock = await apps.FindNostrAppUser(nostrPub(6))
+            T.expect(beforeUnlock?.invited).to.equal(false)
+            await consume(h, unlockInvite.inviteToken, nostrPub(6))
+            T.expect(await tokenUsed(h, unlockInvite.inviteToken)).to.equal(true)
+            const afterUnlock = await apps.FindNostrAppUser(nostrPub(6))
+            T.expect(afterUnlock?.invited).to.equal(true)
+            const secondInvite = await addInvite(h)
+            await expectThrowsAsync(consume(h, secondInvite.inviteToken, nostrPub(6)), 'This key is already linked')
+            T.expect(await tokenUsed(h, secondInvite.inviteToken)).to.equal(false)
+
+            // Admin SetUserInvited toggles invited directly without a token.
+            const updatedCount = await apps.SetUserInvited(afterUnlock!.user.user_id, false)
+            T.expect(updatedCount).to.equal(1)
+            T.expect((await apps.FindNostrAppUser(nostrPub(6)))?.invited).to.equal(false)
+            await apps.SetUserInvited(afterUnlock!.user.user_id, true)
+            T.expect((await apps.FindNostrAppUser(nostrPub(6)))?.invited).to.equal(true)
+        } finally {
+            if (prevRequireInvite === undefined) delete process.env.REQUIRE_INVITE_TO_RECEIVE
+            else process.env.REQUIRE_INVITE_TO_RECEIVE = prevRequireInvite
+        }
     } finally {
         if (previous === undefined) delete process.env.DISABLE_NEW_ACCOUNTS
         else process.env.DISABLE_NEW_ACCOUNTS = previous

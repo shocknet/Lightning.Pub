@@ -1,8 +1,20 @@
-import { OpenChannelRequest, Invoice } from "../../../proto/lnd/lightning";
+import { Invoice } from "../../../proto/lnd/lightning";
+
+// LND v0.22 (PR #11632) rejects control chars (including newlines) and ZWJ/bidi
+// format characters in BOLT 11 descriptions.
+export function sanitizeBoltText(input?: string): string {
+    if (!input) {
+        return "";
+    }
+    return input
+        .replace(/[\r\n\t]+/g, " ")
+        .replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, "")
+        .trim();
+}
 
 export const AddInvoiceReq = (value: number, expiry = 60 * 60, privateHints = false, memo?: string, blind = false, descriptionHash?: Buffer): Invoice => ({
     expiry: BigInt(expiry),
-    memo: descriptionHash ? "" : memo || "",
+    memo: descriptionHash ? "" : sanitizeBoltText(memo),
     private: blind ? false : privateHints,
     value: BigInt(value),
 

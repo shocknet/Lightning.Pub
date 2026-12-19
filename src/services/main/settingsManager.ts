@@ -183,6 +183,22 @@ export default class SettingsManager {
         return true
     }
 
+    async updateDisableNewAccounts(disable: boolean): Promise<boolean> {
+        if (!this.settings) {
+            throw new Error("Settings not initialized")
+        }
+        if (disable === this.settings.serviceSettings.disableNewAccounts) {
+            return false
+        }
+        if (!!process.env.DISABLE_NEW_ACCOUNTS) {
+            return false
+        }
+        await this.storage.settingsStorage.setDbEnvIFNeeded("DISABLE_NEW_ACCOUNTS", disable ? "true" : "false")
+        this.settings.serviceSettings.disableNewAccounts = disable
+        void this.backupManager?.notifyBackupTable('admin_settings')
+        return true
+    }
+
     async updateLspChannelThreshold(threshold: number): Promise<boolean> {
         if (!this.settings) {
             throw new Error("Settings not initialized")

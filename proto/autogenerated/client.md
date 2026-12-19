@@ -99,7 +99,7 @@ The nostr server will send back a message response, and inside the body there wi
   - This methods has an __empty__ __response__ body
 
 - EnrollAdminToken
-  - auth type: __User__
+  - auth type: __GuestWithPub__
   - input: [EnrollAdminTokenRequest](#EnrollAdminTokenRequest)
   - This methods has an __empty__ __response__ body
 
@@ -410,6 +410,11 @@ The nostr server will send back a message response, and inside the body there wi
   - input: [DebitResponse](#DebitResponse)
   - This methods has an __empty__ __response__ body
 
+- SetUserInvited
+  - auth type: __Admin__
+  - input: [SetUserInvitedRequest](#SetUserInvitedRequest)
+  - This methods has an __empty__ __response__ body
+
 - SubToWebRtcCandidates
   - auth type: __Metrics__
   - This methods has an __empty__ __request__ body
@@ -643,7 +648,7 @@ The nostr server will send back a message response, and inside the body there wi
   - This methods has an __empty__ __response__ body
 
 - EnrollAdminToken
-  - auth type: __User__
+  - auth type: __GuestWithPub__
   - http method: __post__
   - http route: __/api/guest/npub/enroll/admin__
   - input: [EnrollAdminTokenRequest](#EnrollAdminTokenRequest)
@@ -1218,6 +1223,13 @@ The nostr server will send back a message response, and inside the body there wi
   - input: [SetMockInvoiceAsPaidRequest](#SetMockInvoiceAsPaidRequest)
   - This methods has an __empty__ __response__ body
 
+- SetUserInvited
+  - auth type: __Admin__
+  - http method: __post__
+  - http route: __/api/admin/user/invited__
+  - input: [SetUserInvitedRequest](#SetUserInvitedRequest)
+  - This methods has an __empty__ __response__ body
+
 - SubToWebRtcCandidates
   - auth type: __Metrics__
   - http method: __post__
@@ -1333,6 +1345,8 @@ The nostr server will send back a message response, and inside the body there wi
   - __automate_liquidity__: _boolean_
   - __automate_liquidity_env_locked__: _boolean_
   - __avatar_url__: _string_
+  - __enroll_state__: _string_ *this field is optional
+  - __enroll_state_env_locked__: _boolean_ *this field is optional
   - __lsp_channel_threshold__: _number_
   - __lsp_threshold_env_locked__: _boolean_
   - __node_name__: _string_
@@ -1402,6 +1416,7 @@ The nostr server will send back a message response, and inside the body there wi
   - __app_user_id__: _string_
   - __has_callback_url__: _boolean_
   - __has_topic_id__: _boolean_
+  - __invited__: _boolean_ *this field is optional
   - __npub__: _string_
 
 ### Application
@@ -2151,6 +2166,10 @@ The nostr server will send back a message response, and inside the body there wi
   - __amount__: _number_
   - __invoice__: _string_
 
+### SetUserInvitedRequest
+  - __invited__: _boolean_
+  - __user_id__: _string_
+
 ### SingleMetricReq
   - __app_id__: _string_
   - __metric_type__: _[SingleMetricType](#SingleMetricType)_
@@ -2226,6 +2245,7 @@ The nostr server will send back a message response, and inside the body there wi
 ### UpdateAdminNodeSettingsRequest
   - __automate_liquidity__: _boolean_
   - __avatar_url__: _string_
+  - __enroll_state__: _string_ *this field is optional
   - __lsp_channel_threshold__: _number_
   - __node_name__: _string_
   - __remote_backup__: _[RemoteBackup](#RemoteBackup)_
@@ -2280,12 +2300,14 @@ The nostr server will send back a message response, and inside the body there wi
   - __balance__: _number_
   - __bridge_url__: _string_
   - __callback_url__: _string_
+  - __can_receive_lightning__: _boolean_ *this field is optional
   - __max_withdrawable__: _number_
   - __ndebit__: _string_
   - __network_max_fee_bps__: _number_
   - __network_max_fee_fixed__: _number_
   - __nmanage__: _string_
   - __noffer__: _string_
+  - __receive_disabled__: _boolean_ *this field is optional
   - __service_fee_bps__: _number_
   - __topic_id__: _string_
   - __userId__: _string_

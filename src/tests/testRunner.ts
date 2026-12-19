@@ -57,7 +57,8 @@ const start = async () => {
     }
     console.log(failures)
     if (failures) {
-        throw new Error("there have been " + failures + " failures in all tests")
+        console.error(redConsole, "there have been " + failures + " failures in all tests", resetConsole)
+        process.exit(1)
     } else {
         console.log(greenConsole, "there have been 0 failures in all tests", resetConsole)
         process.exit(0)

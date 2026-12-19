@@ -292,8 +292,8 @@ export default (params: ClientParams) => ({
     },
     EnrollAdminToken: async (request: Types.EnrollAdminTokenRequest): Promise<ResultError | ({ status: 'OK' })> => {
         let finalRoute = '/api/guest/npub/enroll/admin'
-        const auth = await params.retrieveUserAuth()
-        if (auth === null) throw new Error('retrieveUserAuth() returned null')
+        const auth = await params.retrieveGuestWithPubAuth()
+        if (auth === null) throw new Error('retrieveGuestWithPubAuth() returned null')
         const { data } = await axios.post(params.baseUrl + finalRoute, request, { headers: { 'authorization': auth }})
         if (data.status === 'ERROR' && typeof data.reason === 'string') return data
         if (data.status === 'OK') { 
@@ -1410,6 +1410,17 @@ export default (params: ClientParams) => ({
         let finalRoute = '/api/lnd/mock/invoice/paid'
         const auth = await params.retrieveGuestAuth()
         if (auth === null) throw new Error('retrieveGuestAuth() returned null')
+        const { data } = await axios.post(params.baseUrl + finalRoute, request, { headers: { 'authorization': auth }})
+        if (data.status === 'ERROR' && typeof data.reason === 'string') return data
+        if (data.status === 'OK') { 
+            return data
+        }
+        return { status: 'ERROR', reason: 'invalid response' }
+    },
+    SetUserInvited: async (request: Types.SetUserInvitedRequest): Promise<ResultError | ({ status: 'OK' })> => {
+        let finalRoute = '/api/admin/user/invited'
+        const auth = await params.retrieveAdminAuth()
+        if (auth === null) throw new Error('retrieveAdminAuth() returned null')
         const { data } = await axios.post(params.baseUrl + finalRoute, request, { headers: { 'authorization': auth }})
         if (data.status === 'ERROR' && typeof data.reason === 'string') return data
         if (data.status === 'OK') { 

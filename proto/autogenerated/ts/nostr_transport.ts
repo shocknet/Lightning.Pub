@@ -297,18 +297,6 @@ export default (methods: Types.ServerMethods, opts: NostrOptions) => {
                                         callsMetrics.push({ ...opInfo, ...opStats, ...ctx })
                                     }
                                     break
-                                case 'EnrollAdminToken':
-                                    if (!methods.EnrollAdminToken) {
-                                        throw new Error('method not defined: EnrollAdminToken')
-                                    } else {
-                                        const error = Types.EnrollAdminTokenRequestValidate(operation.req)
-                                        opStats.validate = process.hrtime.bigint()
-                                        if (error !== null) throw error
-                                        await methods.EnrollAdminToken({...operation, ctx}); responses.push({ status: 'OK' })
-                                        opStats.handle = process.hrtime.bigint()
-                                        callsMetrics.push({ ...opInfo, ...opStats, ...ctx })
-                                    }
-                                    break
                                 case 'EnrollMessagingToken':
                                     if (!methods.EnrollMessagingToken) {
                                         throw new Error('method not defined: EnrollMessagingToken')
@@ -708,7 +696,7 @@ export default (methods: Types.ServerMethods, opts: NostrOptions) => {
             case 'EnrollAdminToken':
                 try {
                     if (!methods.EnrollAdminToken) throw new Error('method: EnrollAdminToken is not implemented')
-                    const authContext = await opts.NostrUserAuthGuard(req.appId, req.authIdentifier)
+                    const authContext = await opts.NostrGuestWithPubAuthGuard(req.appId, req.authIdentifier)
                     stats.guard = process.hrtime.bigint()
                     authCtx = authContext
                     const request = req.body
@@ -1614,6 +1602,22 @@ export default (methods: Types.ServerMethods, opts: NostrOptions) => {
                     stats.validate = process.hrtime.bigint()
                     if (error !== null) return logErrorAndReturnResponse(error, 'invalid request body', res, logger, { ...info, ...stats, ...authCtx }, opts.metricsCallback)
                     await methods.RespondToDebit({rpcName:'RespondToDebit', ctx:authContext , req: request})
+                    stats.handle = process.hrtime.bigint()
+                    res({status: 'OK'})
+                    opts.metricsCallback([{ ...info, ...stats, ...authContext }])
+                }catch(ex){ const e = ex as any; logErrorAndReturnResponse(e, e.message || e, res, logger, { ...info, ...stats, ...authCtx }, opts.metricsCallback); if (opts.throwErrors) throw e }
+                break
+            case 'SetUserInvited':
+                try {
+                    if (!methods.SetUserInvited) throw new Error('method: SetUserInvited is not implemented')
+                    const authContext = await opts.NostrAdminAuthGuard(req.appId, req.authIdentifier)
+                    stats.guard = process.hrtime.bigint()
+                    authCtx = authContext
+                    const request = req.body
+                    const error = Types.SetUserInvitedRequestValidate(request)
+                    stats.validate = process.hrtime.bigint()
+                    if (error !== null) return logErrorAndReturnResponse(error, 'invalid request body', res, logger, { ...info, ...stats, ...authCtx }, opts.metricsCallback)
+                    await methods.SetUserInvited({rpcName:'SetUserInvited', ctx:authContext , req: request})
                     stats.handle = process.hrtime.bigint()
                     res({status: 'OK'})
                     opts.metricsCallback([{ ...info, ...stats, ...authContext }])

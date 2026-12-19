@@ -23,8 +23,8 @@ export type RequestContext = {
 export type AdminContext = {
     admin_id: string
 }
-export type AdminMethodInputs = AddApp_Input | AddPeer_Input | AdminSendCoins_Input | AdminSendUserToUser_Input | AuthApp_Input | BanUser_Input | BumpTx_Input | CloseChannel_Input | CreateOneTimeInviteLink_Input | GetAdminInvoiceSwapQuotes_Input | GetAdminNodeSettings_Input | GetAdminOnchainConfSettings_Input | GetAdminTransactionSwapQuotes_Input | GetAssetsAndLiabilities_Input | GetAssetsAndLiabilitiesV2_Input | GetInviteLinkState_Input | GetSeed_Input | GetUserOperationsFromAdmin_Input | GetUsersAdminInfo_Input | ListAdminInvoiceSwaps_Input | ListAdminTxSwaps_Input | ListChannels_Input | ListPeers_Input | ListUtxos_Input | LndGetInfo_Input | OpenChannel_Input | PayAdminInvoiceSwap_Input | PayAdminTransactionSwap_Input | RefundAdminInvoiceSwap_Input | UpdateAdminNodeSettings_Input | UpdateAdminOnchainConfSettings_Input | UpdateChannelPolicy_Input
-export type AdminMethodOutputs = AddApp_Output | AddPeer_Output | AdminSendCoins_Output | AdminSendUserToUser_Output | AuthApp_Output | BanUser_Output | BumpTx_Output | CloseChannel_Output | CreateOneTimeInviteLink_Output | GetAdminInvoiceSwapQuotes_Output | GetAdminNodeSettings_Output | GetAdminOnchainConfSettings_Output | GetAdminTransactionSwapQuotes_Output | GetAssetsAndLiabilities_Output | GetAssetsAndLiabilitiesV2_Output | GetInviteLinkState_Output | GetSeed_Output | GetUserOperationsFromAdmin_Output | GetUsersAdminInfo_Output | ListAdminInvoiceSwaps_Output | ListAdminTxSwaps_Output | ListChannels_Output | ListPeers_Output | ListUtxos_Output | LndGetInfo_Output | OpenChannel_Output | PayAdminInvoiceSwap_Output | PayAdminTransactionSwap_Output | RefundAdminInvoiceSwap_Output | UpdateAdminNodeSettings_Output | UpdateAdminOnchainConfSettings_Output | UpdateChannelPolicy_Output
+export type AdminMethodInputs = AddApp_Input | AddPeer_Input | AdminSendCoins_Input | AdminSendUserToUser_Input | AuthApp_Input | BanUser_Input | BumpTx_Input | CloseChannel_Input | CreateOneTimeInviteLink_Input | GetAdminInvoiceSwapQuotes_Input | GetAdminNodeSettings_Input | GetAdminOnchainConfSettings_Input | GetAdminTransactionSwapQuotes_Input | GetAssetsAndLiabilities_Input | GetAssetsAndLiabilitiesV2_Input | GetInviteLinkState_Input | GetSeed_Input | GetUserOperationsFromAdmin_Input | GetUsersAdminInfo_Input | ListAdminInvoiceSwaps_Input | ListAdminTxSwaps_Input | ListChannels_Input | ListPeers_Input | ListUtxos_Input | LndGetInfo_Input | OpenChannel_Input | PayAdminInvoiceSwap_Input | PayAdminTransactionSwap_Input | RefundAdminInvoiceSwap_Input | SetUserInvited_Input | UpdateAdminNodeSettings_Input | UpdateAdminOnchainConfSettings_Input | UpdateChannelPolicy_Input
+export type AdminMethodOutputs = AddApp_Output | AddPeer_Output | AdminSendCoins_Output | AdminSendUserToUser_Output | AuthApp_Output | BanUser_Output | BumpTx_Output | CloseChannel_Output | CreateOneTimeInviteLink_Output | GetAdminInvoiceSwapQuotes_Output | GetAdminNodeSettings_Output | GetAdminOnchainConfSettings_Output | GetAdminTransactionSwapQuotes_Output | GetAssetsAndLiabilities_Output | GetAssetsAndLiabilitiesV2_Output | GetInviteLinkState_Output | GetSeed_Output | GetUserOperationsFromAdmin_Output | GetUsersAdminInfo_Output | ListAdminInvoiceSwaps_Output | ListAdminTxSwaps_Output | ListChannels_Output | ListPeers_Output | ListUtxos_Output | LndGetInfo_Output | OpenChannel_Output | PayAdminInvoiceSwap_Output | PayAdminTransactionSwap_Output | RefundAdminInvoiceSwap_Output | SetUserInvited_Output | UpdateAdminNodeSettings_Output | UpdateAdminOnchainConfSettings_Output | UpdateChannelPolicy_Output
 export type AppContext = {
     app_id: string
 }
@@ -38,8 +38,8 @@ export type GuestWithPubContext = {
     app_id: string
     pub: string
 }
-export type GuestWithPubMethodInputs = LinkNPubThroughToken_Input | UseInviteLink_Input
-export type GuestWithPubMethodOutputs = LinkNPubThroughToken_Output | UseInviteLink_Output
+export type GuestWithPubMethodInputs = EnrollAdminToken_Input | LinkNPubThroughToken_Input | UseInviteLink_Input
+export type GuestWithPubMethodOutputs = EnrollAdminToken_Output | LinkNPubThroughToken_Output | UseInviteLink_Output
 export type MetricsContext = {
     app_id: string
     operator_id: string
@@ -51,8 +51,8 @@ export type UserContext = {
     app_user_id: string
     user_id: string
 }
-export type UserMethodInputs = AddProduct_Input | AddUserOffer_Input | AuthorizeManage_Input | BanDebit_Input | DecodeInvoice_Input | DeleteUserOffer_Input | EditDebit_Input | EnrollAdminToken_Input | EnrollMessagingToken_Input | GetDebitAuthorizations_Input | GetHttpCreds_Input | GetLNURLChannelLink_Input | GetLiveDebitRequests_Input | GetLiveManageRequests_Input | GetLiveUserOperations_Input | GetLnurlPayLink_Input | GetLnurlWithdrawLink_Input | GetManageAuthorizations_Input | GetMigrationUpdate_Input | GetPaymentState_Input | GetTransactionSwapQuotes_Input | GetUserInfo_Input | GetUserOffer_Input | GetUserOfferInvoices_Input | GetUserOffers_Input | GetUserOperations_Input | ListTxSwaps_Input | NewAddress_Input | NewInvoice_Input | NewProductInvoice_Input | PayAddress_Input | PayInvoice_Input | ResetDebit_Input | ResetManage_Input | RespondToDebit_Input | UpdateCallbackUrl_Input | UpdateUserOffer_Input | UserHealth_Input
-export type UserMethodOutputs = AddProduct_Output | AddUserOffer_Output | AuthorizeManage_Output | BanDebit_Output | DecodeInvoice_Output | DeleteUserOffer_Output | EditDebit_Output | EnrollAdminToken_Output | EnrollMessagingToken_Output | GetDebitAuthorizations_Output | GetHttpCreds_Output | GetLNURLChannelLink_Output | GetLiveDebitRequests_Output | GetLiveManageRequests_Output | GetLiveUserOperations_Output | GetLnurlPayLink_Output | GetLnurlWithdrawLink_Output | GetManageAuthorizations_Output | GetMigrationUpdate_Output | GetPaymentState_Output | GetTransactionSwapQuotes_Output | GetUserInfo_Output | GetUserOffer_Output | GetUserOfferInvoices_Output | GetUserOffers_Output | GetUserOperations_Output | ListTxSwaps_Output | NewAddress_Output | NewInvoice_Output | NewProductInvoice_Output | PayAddress_Output | PayInvoice_Output | ResetDebit_Output | ResetManage_Output | RespondToDebit_Output | UpdateCallbackUrl_Output | UpdateUserOffer_Output | UserHealth_Output
+export type UserMethodInputs = AddProduct_Input | AddUserOffer_Input | AuthorizeManage_Input | BanDebit_Input | DecodeInvoice_Input | DeleteUserOffer_Input | EditDebit_Input | EnrollMessagingToken_Input | GetDebitAuthorizations_Input | GetHttpCreds_Input | GetLNURLChannelLink_Input | GetLiveDebitRequests_Input | GetLiveManageRequests_Input | GetLiveUserOperations_Input | GetLnurlPayLink_Input | GetLnurlWithdrawLink_Input | GetManageAuthorizations_Input | GetMigrationUpdate_Input | GetPaymentState_Input | GetTransactionSwapQuotes_Input | GetUserInfo_Input | GetUserOffer_Input | GetUserOfferInvoices_Input | GetUserOffers_Input | GetUserOperations_Input | ListTxSwaps_Input | NewAddress_Input | NewInvoice_Input | NewProductInvoice_Input | PayAddress_Input | PayInvoice_Input | ResetDebit_Input | ResetManage_Input | RespondToDebit_Input | UpdateCallbackUrl_Input | UpdateUserOffer_Input | UserHealth_Input
+export type UserMethodOutputs = AddProduct_Output | AddUserOffer_Output | AuthorizeManage_Output | BanDebit_Output | DecodeInvoice_Output | DeleteUserOffer_Output | EditDebit_Output | EnrollMessagingToken_Output | GetDebitAuthorizations_Output | GetHttpCreds_Output | GetLNURLChannelLink_Output | GetLiveDebitRequests_Output | GetLiveManageRequests_Output | GetLiveUserOperations_Output | GetLnurlPayLink_Output | GetLnurlWithdrawLink_Output | GetManageAuthorizations_Output | GetMigrationUpdate_Output | GetPaymentState_Output | GetTransactionSwapQuotes_Output | GetUserInfo_Output | GetUserOffer_Output | GetUserOfferInvoices_Output | GetUserOffers_Output | GetUserOperations_Output | ListTxSwaps_Output | NewAddress_Output | NewInvoice_Output | NewProductInvoice_Output | PayAddress_Output | PayInvoice_Output | ResetDebit_Output | ResetManage_Output | RespondToDebit_Output | UpdateCallbackUrl_Output | UpdateUserOffer_Output | UserHealth_Output
 export type AuthContext = AdminContext | AppContext | GuestContext | GuestWithPubContext | MetricsContext | UserContext
 
 export type AddApp_Input = {rpcName:'AddApp', req: AddAppRequest}
@@ -380,6 +380,9 @@ export type SetMockAppUserBalance_Output = ResultError | { status: 'OK' }
 export type SetMockInvoiceAsPaid_Input = {rpcName:'SetMockInvoiceAsPaid', req: SetMockInvoiceAsPaidRequest}
 export type SetMockInvoiceAsPaid_Output = ResultError | { status: 'OK' }
 
+export type SetUserInvited_Input = {rpcName:'SetUserInvited', req: SetUserInvitedRequest}
+export type SetUserInvited_Output = ResultError | { status: 'OK' }
+
 export type SubToWebRtcCandidates_Input = {rpcName:'SubToWebRtcCandidates',  socket: ProtoSocket<WebRtcCandidate> }
 export type SubToWebRtcCandidates_Output = ResultError | { status: 'OK' }
 
@@ -431,7 +434,7 @@ export type ServerMethods = {
     DeleteUserOffer?: (req: DeleteUserOffer_Input & {ctx: UserContext, requestContext?: RequestContext }) => Promise<void>
     EditDebit?: (req: EditDebit_Input & {ctx: UserContext, requestContext?: RequestContext }) => Promise<void>
     EncryptionExchange?: (req: EncryptionExchange_Input & {ctx: GuestContext, requestContext?: RequestContext }) => Promise<void>
-    EnrollAdminToken?: (req: EnrollAdminToken_Input & {ctx: UserContext, requestContext?: RequestContext }) => Promise<void>
+    EnrollAdminToken?: (req: EnrollAdminToken_Input & {ctx: GuestWithPubContext, requestContext?: RequestContext }) => Promise<void>
     EnrollMessagingToken?: (req: EnrollMessagingToken_Input & {ctx: UserContext, requestContext?: RequestContext }) => Promise<void>
     GetAdminInvoiceSwapQuotes?: (req: GetAdminInvoiceSwapQuotes_Input & {ctx: AdminContext, requestContext?: RequestContext }) => Promise<InvoiceSwapQuoteList>
     GetAdminNodeSettings?: (req: GetAdminNodeSettings_Input & {ctx: AdminContext, requestContext?: RequestContext }) => Promise<AdminNodeSettings>
@@ -511,6 +514,7 @@ export type ServerMethods = {
     SetMockAppBalance?: (req: SetMockAppBalance_Input & {ctx: AppContext, requestContext?: RequestContext }) => Promise<void>
     SetMockAppUserBalance?: (req: SetMockAppUserBalance_Input & {ctx: AppContext, requestContext?: RequestContext }) => Promise<void>
     SetMockInvoiceAsPaid?: (req: SetMockInvoiceAsPaid_Input & {ctx: GuestContext, requestContext?: RequestContext }) => Promise<void>
+    SetUserInvited?: (req: SetUserInvited_Input & {ctx: AdminContext, requestContext?: RequestContext }) => Promise<void>
     SubToWebRtcCandidates?: (req: SubToWebRtcCandidates_Input & {ctx: MetricsContext, requestContext?: RequestContext }) => Promise<void>
     SubmitWebRtcMessage?: (req: SubmitWebRtcMessage_Input & {ctx: MetricsContext, requestContext?: RequestContext }) => Promise<WebRtcAnswer>
     UpdateAdminNodeSettings?: (req: UpdateAdminNodeSettings_Input & {ctx: AdminContext, requestContext?: RequestContext }) => Promise<AdminNodeSettings>
@@ -821,6 +825,8 @@ export type AdminNodeSettings = {
     automate_liquidity: boolean
     automate_liquidity_env_locked: boolean
     avatar_url: string
+    enroll_state?: string
+    enroll_state_env_locked?: boolean
     lsp_channel_threshold: number
     lsp_threshold_env_locked: boolean
     node_name: string
@@ -828,12 +834,15 @@ export type AdminNodeSettings = {
     remote_backup: RemoteBackup
     remote_backup_env_locked: boolean
 }
-export const AdminNodeSettingsOptionalFields: [] = []
+export type AdminNodeSettingsOptionalField = 'enroll_state' | 'enroll_state_env_locked'
+export const AdminNodeSettingsOptionalFields: AdminNodeSettingsOptionalField[] = ['enroll_state', 'enroll_state_env_locked']
 export type AdminNodeSettingsOptions = OptionsBaseMessage & {
-    checkOptionalsAreSet?: []
+    checkOptionalsAreSet?: AdminNodeSettingsOptionalField[]
     automate_liquidity_CustomCheck?: (v: boolean) => boolean
     automate_liquidity_env_locked_CustomCheck?: (v: boolean) => boolean
     avatar_url_CustomCheck?: (v: string) => boolean
+    enroll_state_CustomCheck?: (v?: string) => boolean
+    enroll_state_env_locked_CustomCheck?: (v?: boolean) => boolean
     lsp_channel_threshold_CustomCheck?: (v: number) => boolean
     lsp_threshold_env_locked_CustomCheck?: (v: boolean) => boolean
     node_name_CustomCheck?: (v: string) => boolean
@@ -853,6 +862,12 @@ export const AdminNodeSettingsValidate = (o?: AdminNodeSettings, opts: AdminNode
 
     if (typeof o.avatar_url !== 'string') return new Error(`${path}.avatar_url: is not a string`)
     if (opts.avatar_url_CustomCheck && !opts.avatar_url_CustomCheck(o.avatar_url)) return new Error(`${path}.avatar_url: custom check failed`)
+
+    if ((o.enroll_state || opts.allOptionalsAreSet || opts.checkOptionalsAreSet?.includes('enroll_state')) && typeof o.enroll_state !== 'string') return new Error(`${path}.enroll_state: is not a string`)
+    if (opts.enroll_state_CustomCheck && !opts.enroll_state_CustomCheck(o.enroll_state)) return new Error(`${path}.enroll_state: custom check failed`)
+
+    if ((o.enroll_state_env_locked || opts.allOptionalsAreSet || opts.checkOptionalsAreSet?.includes('enroll_state_env_locked')) && typeof o.enroll_state_env_locked !== 'boolean') return new Error(`${path}.enroll_state_env_locked: is not a boolean`)
+    if (opts.enroll_state_env_locked_CustomCheck && !opts.enroll_state_env_locked_CustomCheck(o.enroll_state_env_locked)) return new Error(`${path}.enroll_state_env_locked: custom check failed`)
 
     if (typeof o.lsp_channel_threshold !== 'number') return new Error(`${path}.lsp_channel_threshold: is not a number`)
     if (opts.lsp_channel_threshold_CustomCheck && !opts.lsp_channel_threshold_CustomCheck(o.lsp_channel_threshold)) return new Error(`${path}.lsp_channel_threshold: custom check failed`)
@@ -1207,16 +1222,18 @@ export type AppUserAdminInfo = {
     app_user_id: string
     has_callback_url: boolean
     has_topic_id: boolean
+    invited?: boolean
     npub: string
 }
-export type AppUserAdminInfoOptionalField = 'app_name'
-export const AppUserAdminInfoOptionalFields: AppUserAdminInfoOptionalField[] = ['app_name']
+export type AppUserAdminInfoOptionalField = 'app_name' | 'invited'
+export const AppUserAdminInfoOptionalFields: AppUserAdminInfoOptionalField[] = ['app_name', 'invited']
 export type AppUserAdminInfoOptions = OptionsBaseMessage & {
     checkOptionalsAreSet?: AppUserAdminInfoOptionalField[]
     app_name_CustomCheck?: (v?: string) => boolean
     app_user_id_CustomCheck?: (v: string) => boolean
     has_callback_url_CustomCheck?: (v: boolean) => boolean
     has_topic_id_CustomCheck?: (v: boolean) => boolean
+    invited_CustomCheck?: (v?: boolean) => boolean
     npub_CustomCheck?: (v: string) => boolean
 }
 export const AppUserAdminInfoValidate = (o?: AppUserAdminInfo, opts: AppUserAdminInfoOptions = {}, path: string = 'AppUserAdminInfo::root.'): Error | null => {
@@ -1234,6 +1251,9 @@ export const AppUserAdminInfoValidate = (o?: AppUserAdminInfo, opts: AppUserAdmi
 
     if (typeof o.has_topic_id !== 'boolean') return new Error(`${path}.has_topic_id: is not a boolean`)
     if (opts.has_topic_id_CustomCheck && !opts.has_topic_id_CustomCheck(o.has_topic_id)) return new Error(`${path}.has_topic_id: custom check failed`)
+
+    if ((o.invited || opts.allOptionalsAreSet || opts.checkOptionalsAreSet?.includes('invited')) && typeof o.invited !== 'boolean') return new Error(`${path}.invited: is not a boolean`)
+    if (opts.invited_CustomCheck && !opts.invited_CustomCheck(o.invited)) return new Error(`${path}.invited: custom check failed`)
 
     if (typeof o.npub !== 'string') return new Error(`${path}.npub: is not a string`)
     if (opts.npub_CustomCheck && !opts.npub_CustomCheck(o.npub)) return new Error(`${path}.npub: custom check failed`)
@@ -5746,6 +5766,29 @@ export const SetMockInvoiceAsPaidRequestValidate = (o?: SetMockInvoiceAsPaidRequ
     return null
 }
 
+export type SetUserInvitedRequest = {
+    invited: boolean
+    user_id: string
+}
+export const SetUserInvitedRequestOptionalFields: [] = []
+export type SetUserInvitedRequestOptions = OptionsBaseMessage & {
+    checkOptionalsAreSet?: []
+    invited_CustomCheck?: (v: boolean) => boolean
+    user_id_CustomCheck?: (v: string) => boolean
+}
+export const SetUserInvitedRequestValidate = (o?: SetUserInvitedRequest, opts: SetUserInvitedRequestOptions = {}, path: string = 'SetUserInvitedRequest::root.'): Error | null => {
+    if (opts.checkOptionalsAreSet && opts.allOptionalsAreSet) return new Error(path + ': only one of checkOptionalsAreSet or allOptionalNonDefault can be set for each message')
+    if (typeof o !== 'object' || o === null) return new Error(path + ': object is not an instance of an object or is null')
+
+    if (typeof o.invited !== 'boolean') return new Error(`${path}.invited: is not a boolean`)
+    if (opts.invited_CustomCheck && !opts.invited_CustomCheck(o.invited)) return new Error(`${path}.invited: custom check failed`)
+
+    if (typeof o.user_id !== 'string') return new Error(`${path}.user_id: is not a string`)
+    if (opts.user_id_CustomCheck && !opts.user_id_CustomCheck(o.user_id)) return new Error(`${path}.user_id: custom check failed`)
+
+    return null
+}
+
 export type SingleMetricReq = {
     app_id: string
     metric_type: SingleMetricType
@@ -6199,15 +6242,18 @@ export const TxSwapsListValidate = (o?: TxSwapsList, opts: TxSwapsListOptions = 
 export type UpdateAdminNodeSettingsRequest = {
     automate_liquidity: boolean
     avatar_url: string
+    enroll_state?: string
     lsp_channel_threshold: number
     node_name: string
     remote_backup: RemoteBackup
 }
-export const UpdateAdminNodeSettingsRequestOptionalFields: [] = []
+export type UpdateAdminNodeSettingsRequestOptionalField = 'enroll_state'
+export const UpdateAdminNodeSettingsRequestOptionalFields: UpdateAdminNodeSettingsRequestOptionalField[] = ['enroll_state']
 export type UpdateAdminNodeSettingsRequestOptions = OptionsBaseMessage & {
-    checkOptionalsAreSet?: []
+    checkOptionalsAreSet?: UpdateAdminNodeSettingsRequestOptionalField[]
     automate_liquidity_CustomCheck?: (v: boolean) => boolean
     avatar_url_CustomCheck?: (v: string) => boolean
+    enroll_state_CustomCheck?: (v?: string) => boolean
     lsp_channel_threshold_CustomCheck?: (v: number) => boolean
     node_name_CustomCheck?: (v: string) => boolean
     remote_backup_Options?: RemoteBackupOptions
@@ -6221,6 +6267,9 @@ export const UpdateAdminNodeSettingsRequestValidate = (o?: UpdateAdminNodeSettin
 
     if (typeof o.avatar_url !== 'string') return new Error(`${path}.avatar_url: is not a string`)
     if (opts.avatar_url_CustomCheck && !opts.avatar_url_CustomCheck(o.avatar_url)) return new Error(`${path}.avatar_url: custom check failed`)
+
+    if ((o.enroll_state || opts.allOptionalsAreSet || opts.checkOptionalsAreSet?.includes('enroll_state')) && typeof o.enroll_state !== 'string') return new Error(`${path}.enroll_state: is not a string`)
+    if (opts.enroll_state_CustomCheck && !opts.enroll_state_CustomCheck(o.enroll_state)) return new Error(`${path}.enroll_state: custom check failed`)
 
     if (typeof o.lsp_channel_threshold !== 'number') return new Error(`${path}.lsp_channel_threshold: is not a number`)
     if (opts.lsp_channel_threshold_CustomCheck && !opts.lsp_channel_threshold_CustomCheck(o.lsp_channel_threshold)) return new Error(`${path}.lsp_channel_threshold: custom check failed`)
@@ -6512,29 +6561,34 @@ export type UserInfo = {
     balance: number
     bridge_url: string
     callback_url: string
+    can_receive_lightning?: boolean
     max_withdrawable: number
     ndebit: string
     network_max_fee_bps: number
     network_max_fee_fixed: number
     nmanage: string
     noffer: string
+    receive_disabled?: boolean
     service_fee_bps: number
     topic_id: string
     userId: string
     user_identifier: string
 }
-export const UserInfoOptionalFields: [] = []
+export type UserInfoOptionalField = 'can_receive_lightning' | 'receive_disabled'
+export const UserInfoOptionalFields: UserInfoOptionalField[] = ['can_receive_lightning', 'receive_disabled']
 export type UserInfoOptions = OptionsBaseMessage & {
-    checkOptionalsAreSet?: []
+    checkOptionalsAreSet?: UserInfoOptionalField[]
     balance_CustomCheck?: (v: number) => boolean
     bridge_url_CustomCheck?: (v: string) => boolean
     callback_url_CustomCheck?: (v: string) => boolean
+    can_receive_lightning_CustomCheck?: (v?: boolean) => boolean
     max_withdrawable_CustomCheck?: (v: number) => boolean
     ndebit_CustomCheck?: (v: string) => boolean
     network_max_fee_bps_CustomCheck?: (v: number) => boolean
     network_max_fee_fixed_CustomCheck?: (v: number) => boolean
     nmanage_CustomCheck?: (v: string) => boolean
     noffer_CustomCheck?: (v: string) => boolean
+    receive_disabled_CustomCheck?: (v?: boolean) => boolean
     service_fee_bps_CustomCheck?: (v: number) => boolean
     topic_id_CustomCheck?: (v: string) => boolean
     userId_CustomCheck?: (v: string) => boolean
@@ -6553,6 +6607,9 @@ export const UserInfoValidate = (o?: UserInfo, opts: UserInfoOptions = {}, path:
     if (typeof o.callback_url !== 'string') return new Error(`${path}.callback_url: is not a string`)
     if (opts.callback_url_CustomCheck && !opts.callback_url_CustomCheck(o.callback_url)) return new Error(`${path}.callback_url: custom check failed`)
 
+    if ((o.can_receive_lightning || opts.allOptionalsAreSet || opts.checkOptionalsAreSet?.includes('can_receive_lightning')) && typeof o.can_receive_lightning !== 'boolean') return new Error(`${path}.can_receive_lightning: is not a boolean`)
+    if (opts.can_receive_lightning_CustomCheck && !opts.can_receive_lightning_CustomCheck(o.can_receive_lightning)) return new Error(`${path}.can_receive_lightning: custom check failed`)
+
     if (typeof o.max_withdrawable !== 'number') return new Error(`${path}.max_withdrawable: is not a number`)
     if (opts.max_withdrawable_CustomCheck && !opts.max_withdrawable_CustomCheck(o.max_withdrawable)) return new Error(`${path}.max_withdrawable: custom check failed`)
 
@@ -6570,6 +6627,9 @@ export const UserInfoValidate = (o?: UserInfo, opts: UserInfoOptions = {}, path:
 
     if (typeof o.noffer !== 'string') return new Error(`${path}.noffer: is not a string`)
     if (opts.noffer_CustomCheck && !opts.noffer_CustomCheck(o.noffer)) return new Error(`${path}.noffer: custom check failed`)
+
+    if ((o.receive_disabled || opts.allOptionalsAreSet || opts.checkOptionalsAreSet?.includes('receive_disabled')) && typeof o.receive_disabled !== 'boolean') return new Error(`${path}.receive_disabled: is not a boolean`)
+    if (opts.receive_disabled_CustomCheck && !opts.receive_disabled_CustomCheck(o.receive_disabled)) return new Error(`${path}.receive_disabled: custom check failed`)
 
     if (typeof o.service_fee_bps !== 'number') return new Error(`${path}.service_fee_bps: is not a number`)
     if (opts.service_fee_bps_CustomCheck && !opts.service_fee_bps_CustomCheck(o.service_fee_bps)) return new Error(`${path}.service_fee_bps: custom check failed`)

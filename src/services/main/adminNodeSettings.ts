@@ -2,6 +2,7 @@ import type { BackupSettings } from "./settings.js"
 
 export const ADMIN_NODE_NAME_ENV = "DEFAULT_APP_NAME"
 export const ADMIN_AUTOMATION_ENV = "DISABLE_LIQUIDITY_PROVIDER"
+export const ADMIN_DISABLE_NEW_ACCOUNTS_ENV = "DISABLE_NEW_ACCOUNTS"
 export const ADMIN_RELAY_ENV = "NOSTR_RELAYS"
 export const ADMIN_LSP_THRESHOLD_ENV = "LSP_CHANNEL_THRESHOLD"
 export const ADMIN_TIER1_LIMIT_ENV = "ONCHAIN_TIER1_LIMIT_SATS"
@@ -179,3 +180,18 @@ export const assertNodeName = (name: string) => {
         throw new Error("node name must be 1-64 characters")
     }
 }
+
+export type EnrollState = 'open' | 'invite_only' | 'closed'
+
+export const isValidEnrollState = (value: unknown): value is EnrollState =>
+    value === 'open' || value === 'invite_only' || value === 'closed'
+
+export const assertEnrollState = (value: string): EnrollState => {
+    if (!isValidEnrollState(value)) {
+        throw new Error("enroll_state must be 'open', 'invite_only', or 'closed'")
+    }
+    return value
+}
+
+export const enrollStateFromFlags = (disableNewAccounts: boolean, allowUserCreation: boolean): EnrollState =>
+    disableNewAccounts ? 'closed' : allowUserCreation ? 'open' : 'invite_only'

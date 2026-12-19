@@ -96,8 +96,17 @@ export default class {
         return { privateKey: privString, publicKey: pub, appId: app.app_id, name: app.name }
     }
 
-    async AddApplicationUser(application: Application, userIdentifier: string, balance: number, nostrPub?: string, opts?: { ownerOnlyClink?: boolean, txId?: string }) {
-        if (EnvCanBeBoolean("DISABLE_NEW_ACCOUNTS")) {
+    isNewAccountsDisabled: () => boolean = () => EnvCanBeBoolean("DISABLE_NEW_ACCOUNTS")
+    isRequireInviteToReceive: () => boolean = () => EnvCanBeBoolean("REQUIRE_INVITE_TO_RECEIVE")
+
+    async AddApplicationUser(
+        application: Application,
+        userIdentifier: string,
+        balance: number,
+        nostrPub?: string,
+        opts?: { ownerOnlyClink?: boolean, txId?: string, bypassNewAccountDisable?: boolean, invited?: boolean },
+    ) {
+        if (!opts?.bypassNewAccountDisable && (this.isNewAccountsDisabled() || EnvCanBeBoolean("DISABLE_NEW_ACCOUNTS"))) {
             throw new Error("new account creation is disabled")
         }
         if (isReservedAppUserIdentifier(userIdentifier)) {
@@ -112,6 +121,7 @@ export default class {
                 nostr_public_key: nostrPub,
                 topic_id: crypto.randomBytes(32).toString('hex'),
                 owner_only_clink: opts?.ownerOnlyClink === true,
+                invited: opts?.invited === true,
             }, txId)
         }
         if (opts?.txId) {
@@ -124,7 +134,11 @@ export default class {
         return this.dbs.FindOne<ApplicationUser>('ApplicationUser', { where: { identifier: userIdentifier, application: { serial_id: application.serial_id } } }, txId)
     }
 
-    async GetOrCreateNostrAppUser(application: Application, nostrPub: string, opts?: { txId?: string, ownerOnlyClink?: boolean }): Promise<ApplicationUser> {
+    async GetOrCreateNostrAppUser(
+        application: Application,
+        nostrPub: string,
+        opts?: { txId?: string, ownerOnlyClink?: boolean, bypassNewAccountDisable?: boolean, invited?: boolean },
+    ): Promise<ApplicationUser> {
         if (!nostrPub) {
             throw new Error("no nostrPub provided")
         }
@@ -132,12 +146,14 @@ export default class {
         if (user) {
             return user
         }
-        if (!application.allow_user_creation) {
+        if (!opts?.bypassNewAccountDisable && !application.allow_user_creation) {
             throw new Error("user creation by client is not allowed in this app")
         }
         return this.AddApplicationUser(application, crypto.randomBytes(32).toString('hex'), 0, nostrPub, {
             ownerOnlyClink: opts?.ownerOnlyClink === true,
             txId: opts?.txId,
+            bypassNewAccountDisable: opts?.bypassNewAccountDisable,
+            invited: opts?.invited,
         })
     }
 
@@ -228,6 +244,17 @@ export default class {
         return this.dbs.FindOne<ApplicationUser>('ApplicationUser', { where: { user: { user_id: userId }, application: { app_id: application.app_id } } }, txId)
     }
 
+    async SetUserInvited(userId: string, invited: boolean, txId?: string): Promise<number> {
+        const appUsers = await this.dbs.Find<ApplicationUser>('ApplicationUser', { where: { user: { user_id: userId } } }, txId)
+        if (appUsers.length === 0) {
+            throw new Error("user not found")
+        }
+        for (const appUser of appUsers) {
+            await this.dbs.Update<ApplicationUser>('ApplicationUser', { identifier: appUser.identifier }, { invited }, txId)
+        }
+        return appUsers.length
+    }
+
     async GetAllAppUsersFromUser(userId: string, txId?: string): Promise<ApplicationUser[]> {
         return this.dbs.Find<ApplicationUser>('ApplicationUser', { where: { user: { user_id: userId } } }, txId)
     }
@@ -292,7 +319,19 @@ export default class {
         await this.dbs.Tx(async txId => {
             const app = await this.GetApplication(appId, txId)
             const invite = await this.requireInviteForApp(app, token, txId)
-            await this.rejectIfPubLinked(nostrPub, txId)
+            const existing = await this.FindNostrAppUser(nostrPub, txId)
+            if (existing) {
+                const allowExistingUnlock = this.isRequireInviteToReceive() || EnvCanBeBoolean("REQUIRE_INVITE_TO_RECEIVE")
+                if (!allowExistingUnlock || existing.application.app_id !== app.app_id || existing.invited) {
+                    throw new Error("This key is already linked")
+                }
+                const claimed = await this.claimUnusedInvite(invite.serial_id, txId)
+                if (!claimed) {
+                    throw new Error("Invite token not found")
+                }
+                await this.dbs.Update<ApplicationUser>('ApplicationUser', { serial_id: existing.serial_id }, { invited: true }, txId)
+                return
+            }
             const claimed = await this.claimUnusedInvite(invite.serial_id, txId)
             if (!claimed) {
                 throw new Error("Invite token not found")
@@ -309,13 +348,6 @@ export default class {
         return invite
     }
 
-    private async rejectIfPubLinked(nostrPub: string, txId: string) {
-        const existing = await this.FindNostrAppUser(nostrPub, txId)
-        if (existing) {
-            throw new Error("This key is already linked")
-        }
-    }
-
     private async claimUnusedInvite(serialId: number, txId: string) {
         const affected = await this.dbs.Update<InviteToken>('InviteToken', { serial_id: serialId, used: false }, { used: true }, txId)
         return affected === 1
@@ -323,7 +355,7 @@ export default class {
 
     private async addUserForInvite(app: Application, nostrPub: string, txId: string) {
         try {
-            await this.AddApplicationUser(app, crypto.randomBytes(32).toString('hex'), 0, nostrPub, { txId })
+            await this.AddApplicationUser(app, crypto.randomBytes(32).toString('hex'), 0, nostrPub, { txId, invited: true })
         } catch (e: any) {
             if (isNostrPubTaken(e)) {
                 throw new Error("This key is already linked")
