@@ -1,21 +1,22 @@
-import assert from "node:assert/strict"
-import test from "node:test"
+import { StorageTestBase } from "./testBase.js"
 import { AddInvoiceReq, sanitizeBoltText } from "../services/lnd/addInvoiceReq.js"
 import { invoiceCollectedSats } from "../services/lnd/lnd.js"
 import { Invoice_InvoiceState } from "../../proto/lnd/lightning.js"
 
-test("sanitizeBoltText strips newlines, control chars, and ZWJ/bidi format chars", () => {
-    assert.equal(sanitizeBoltText("coffee\nwith\r\nfriends\t!"), "coffee with friends !")
-    assert.equal(sanitizeBoltText("hi \uD83D\uDC68\u200D\uD83D\uDCBB\uFEFF\u0007"), "hi \uD83D\uDC68\uD83D\uDCBB")
-    assert.equal(sanitizeBoltText(undefined), "")
-    const req = AddInvoiceReq(1000, 3600, false, "line1\nline2")
-    assert.equal(req.memo, "line1 line2")
-})
+export const requires = 'storage'
 
-test("invoiceCollectedSats credits SETTLED and partial-MPP CANCELED with amtPaidSat > 0", () => {
-    assert.equal(invoiceCollectedSats({ state: Invoice_InvoiceState.SETTLED, amtPaidSat: 500n }), 500)
-    assert.equal(invoiceCollectedSats({ state: Invoice_InvoiceState.CANCELED, amtPaidSat: 250n }), 250)
-    assert.equal(invoiceCollectedSats({ state: Invoice_InvoiceState.CANCELED, amtPaidSat: 0n }), null)
-    assert.equal(invoiceCollectedSats({ state: Invoice_InvoiceState.OPEN, amtPaidSat: 0n }), null)
-    assert.equal(invoiceCollectedSats({ state: Invoice_InvoiceState.ACCEPTED, amtPaidSat: 100n }), null)
-})
+export default async (T: StorageTestBase) => {
+    T.d("sanitizeBoltText strips newlines, control chars, and ZWJ/bidi format chars")
+    T.expect(sanitizeBoltText("coffee\nwith\r\nfriends\t!")).to.equal("coffee with friends !")
+    T.expect(sanitizeBoltText("hi \uD83D\uDC68\u200D\uD83D\uDCBB\uFEFF\u0007")).to.equal("hi \uD83D\uDC68\uD83D\uDCBB")
+    T.expect(sanitizeBoltText(undefined)).to.equal("")
+    const req = AddInvoiceReq(1000, 3600, false, "line1\nline2")
+    T.expect(req.memo).to.equal("line1 line2")
+
+    T.d("invoiceCollectedSats credits SETTLED and partial-MPP CANCELED with amtPaidSat > 0")
+    T.expect(invoiceCollectedSats({ state: Invoice_InvoiceState.SETTLED, amtPaidSat: 500n })).to.equal(500)
+    T.expect(invoiceCollectedSats({ state: Invoice_InvoiceState.CANCELED, amtPaidSat: 250n })).to.equal(250)
+    T.expect(invoiceCollectedSats({ state: Invoice_InvoiceState.CANCELED, amtPaidSat: 0n })).to.equal(null)
+    T.expect(invoiceCollectedSats({ state: Invoice_InvoiceState.OPEN, amtPaidSat: 0n })).to.equal(null)
+    T.expect(invoiceCollectedSats({ state: Invoice_InvoiceState.ACCEPTED, amtPaidSat: 100n })).to.equal(null)
+}
