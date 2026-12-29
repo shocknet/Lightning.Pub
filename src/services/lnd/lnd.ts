@@ -30,9 +30,13 @@ import { broadcastPublishedTx } from './publishError.js';
 import { Transaction } from 'bitcoinjs-lib'
 import type { ConfirmedLockupSpend, LockupSpend, LockupSpendGuard, LockupSpendOutcome } from './swaps/reverseSwaps.js'
 
-const DeadLineMetadata = (deadline = 10 * 1000) => ({ deadline: Date.now() + deadline })
+const DEFAULT_RPC_TIMEOUT_MS = 10 * 1000
+const HISTORY_RPC_TIMEOUT_MS = 30 * 1000
+const PEER_CONNECT_TIMEOUT_SECS = 30
 const GET_PAYMENT_FROM_HASH_TIMEOUT_MS = 10 * 1000
+const CHANNEL_STREAM_TIMEOUT_MS = 60 * 1000
 const SAT_PER_KW_PER_VBYTE = 250
+const DeadLineMetadata = (timeout = DEFAULT_RPC_TIMEOUT_MS) => ({ timeout })
 
 const satPerKwToSatPerVbyte = (satPerKw: bigint | number): number => {
     const kw = typeof satPerKw === 'bigint' ? Number(satPerKw) : satPerKw
@@ -230,7 +234,7 @@ export default class {
     async PublishTransaction(txHex: string, label = ""): Promise<PublishResponse> {
         const res = await this.walletKit.publishTransaction({
             txHex: Buffer.from(txHex, 'hex'), label
-        }, DeadLineMetadata())
+        }, DeadLineMetadata(HISTORY_RPC_TIMEOUT_MS))
         return res.response
     }
 
@@ -574,8 +578,8 @@ export default class {
         }
     }
 
-    async RequiredReserve(): Promise<number> {
-        const res = await this.walletKit.requiredReserve({ additionalPublicChannels: 0 }, DeadLineMetadata())
+    async RequiredReserve(additionalPublicChannels = 0): Promise<number> {
+        const res = await this.walletKit.requiredReserve({ additionalPublicChannels }, DeadLineMetadata())
         return Number(res.response.requiredReserve)
     }
 
@@ -792,13 +796,13 @@ export default class {
     }
 
     async CountAddresses(): Promise<number> {
-        const res = await this.walletKit.listAddresses({ accountName: "", showCustomAccounts: false }, DeadLineMetadata())
+        const res = await this.walletKit.listAddresses({ accountName: "", showCustomAccounts: false }, DeadLineMetadata(HISTORY_RPC_TIMEOUT_MS))
         return res.response.accountWithAddresses.reduce((acc, a) => acc + a.addresses.length, 0)
     }
 
     async ListAddresses(): Promise<LndAddress[]> {
         this.log(DEBUG, "Listing addresses")
-        const res = await this.walletKit.listAddresses({ accountName: "", showCustomAccounts: false }, DeadLineMetadata())
+        const res = await this.walletKit.listAddresses({ accountName: "", showCustomAccounts: false }, DeadLineMetadata(HISTORY_RPC_TIMEOUT_MS))
         const addresses = res.response.accountWithAddresses.map(a => a.addresses.map(a => ({ address: a.address, change: a.isInternal }))).flat()
         addresses.forEach(a => this.addressesCache[a.address] = { isChange: a.change })
         return addresses
@@ -1157,7 +1161,9 @@ export default class {
         await this.Health()
         const trackedAmount = sendAll ? 0 : amount
         try {
-            const res = await this.lightning.sendCoins(SendCoinsReq(address, amount, satPerVByte, label, sendAll, outpoints), DeadLineMetadata())
+            // Do not apply a short gRPC timeout to sendCoins: a timeout right as
+            // LND broadcasts would misreport a sent transaction as failed.
+            const res = await this.lightning.sendCoins(SendCoinsReq(address, amount, satPerVByte, label, sendAll, outpoints))
             this.utils.stateBundler.AddTxPoint('paidAnAddress', trackedAmount, { from, used: 'lnd', timeDiscount: true })
             return res.response
         } catch (err) {
@@ -1168,7 +1174,7 @@ export default class {
 
     async GetTransactions(startHeight: number, indexOffset = 0, maxTransactions = 0): Promise<TransactionDetails> {
         this.log(DEBUG, "Getting transactions")
-        const res = await this.lightning.getTransactions({ startHeight, endHeight: 0, account: "", indexOffset, maxTransactions }, DeadLineMetadata())
+        const res = await this.lightning.getTransactions({ startHeight, endHeight: 0, account: "", indexOffset, maxTransactions }, DeadLineMetadata(HISTORY_RPC_TIMEOUT_MS))
         return res.response
     }
 
@@ -1260,7 +1266,7 @@ export default class {
         if (this.liquidProvider.getSettings().useOnlyLiquidityProvider) {
             return { forwardingEvents: [], lastOffsetIndex: indexOffset }
         }
-        const { response } = await this.lightning.forwardingHistory({ indexOffset, numMaxEvents: 0, startTime: BigInt(startTime), endTime: BigInt(endTime), peerAliasLookup: false, incomingChanIds: [], outgoingChanIds: [] }, DeadLineMetadata())
+        const { response } = await this.lightning.forwardingHistory({ indexOffset, numMaxEvents: 0, startTime: BigInt(startTime), endTime: BigInt(endTime), peerAliasLookup: false, incomingChanIds: [], outgoingChanIds: [] }, DeadLineMetadata(HISTORY_RPC_TIMEOUT_MS))
         return response
     }
 
@@ -1303,7 +1309,7 @@ export default class {
         if (this.liquidProvider.getSettings().useOnlyLiquidityProvider) {
             return { invoices: [], firstIndexOffset: 0n, lastIndexOffset: 0n }
         }
-        const res = await this.lightning.listInvoices({ indexOffset: BigInt(startOffset), numMaxInvoices: BigInt(max), pendingOnly: false, reversed: true, creationDateEnd: 0n, creationDateStart: 0n }, DeadLineMetadata())
+        const res = await this.lightning.listInvoices({ indexOffset: BigInt(startOffset), numMaxInvoices: BigInt(max), pendingOnly: false, reversed: true, creationDateEnd: 0n, creationDateStart: 0n }, DeadLineMetadata(HISTORY_RPC_TIMEOUT_MS))
         return res.response
     }
     async GetAllPayments(max: number, startOffset = 0): Promise<ListPaymentsResponse> {
@@ -1311,7 +1317,7 @@ export default class {
         if (this.liquidProvider.getSettings().useOnlyLiquidityProvider) {
             return { payments: [], firstIndexOffset: 0n, lastIndexOffset: 0n, totalNumPayments: 0n }
         }
-        const res = await this.lightning.listPayments({ countTotalPayments: false, includeIncomplete: false, indexOffset: BigInt(startOffset), maxPayments: BigInt(max), reversed: true, creationDateEnd: 0n, creationDateStart: 0n }, DeadLineMetadata())
+        const res = await this.lightning.listPayments({ countTotalPayments: false, includeIncomplete: false, indexOffset: BigInt(startOffset), maxPayments: BigInt(max), reversed: true, creationDateEnd: 0n, creationDateStart: 0n }, DeadLineMetadata(HISTORY_RPC_TIMEOUT_MS))
         return res.response
     }
 
@@ -1326,7 +1332,7 @@ export default class {
             force: false,
             satPerByte: 0,
             deadlineDelta: 0
-        }, DeadLineMetadata())
+        })
         return res.response
     }
 
@@ -1342,28 +1348,36 @@ export default class {
         return res.response
     }
 
-    async GetLatestPaymentIndex(from = 0) {
+    async GetLatestPaymentIndex(from = 0, knownLeaseHash?: string) {
         this.log(DEBUG, "Getting latest payment index")
         if (this.liquidProvider.getSettings().useOnlyLiquidityProvider) {
             return from
         }
         let indexOffset = BigInt(from)
+        let latest = from
         while (true) {
-            const res = await this.lightning.listPayments({ countTotalPayments: false, includeIncomplete: false, indexOffset, maxPayments: 0n, reversed: false, creationDateEnd: 0n, creationDateStart: 0n }, DeadLineMetadata())
+            const res = await this.lightning.listPayments({ countTotalPayments: false, includeIncomplete: false, indexOffset, maxPayments: 0n, reversed: false, creationDateEnd: 0n, creationDateStart: 0n }, DeadLineMetadata(HISTORY_RPC_TIMEOUT_MS))
             if (res.response.payments.length === 0) {
-                return Number(indexOffset)
+                return latest
+            }
+            // A locally paid bootstrap lease has an LspOrder, not a user
+            // payment. Exclude only that hash, retaining any other new index.
+            for (const payment of res.response.payments) {
+                if (!knownLeaseHash || payment.paymentHash !== knownLeaseHash) {
+                    latest = Math.max(latest, Number(payment.paymentIndex))
+                }
             }
             indexOffset = res.response.lastIndexOffset
         }
     }
 
-    async ConnectPeer(addr: { pubkey: string, host: string }) {
+    async ConnectPeer(addr: { pubkey: string, host: string }, perm = true) {
         this.log(DEBUG, "Connecting to peer")
         const res = await this.lightning.connectPeer({
             addr,
-            perm: true,
-            timeout: 0n
-        }, DeadLineMetadata())
+            perm,
+            timeout: BigInt(PEER_CONNECT_TIMEOUT_SECS)
+        }, DeadLineMetadata((PEER_CONNECT_TIMEOUT_SECS + 5) * 1000))
         return res.response
     }
 
@@ -1418,8 +1432,8 @@ export default class {
                 host: host + ":" + port,
             },
             perm: true,
-            timeout: 0n
-        })
+            timeout: BigInt(PEER_CONNECT_TIMEOUT_SECS)
+        }, DeadLineMetadata((PEER_CONNECT_TIMEOUT_SECS + 5) * 1000))
         return res.response
     }
 
@@ -1445,29 +1459,43 @@ export default class {
         return response.sweeps.oneofKind === 'transactionIds' ? response.sweeps.transactionIds.transactionIds : []
     }
 
-    async OpenChannel(destination: string, closeAddress: string, fundingAmount: number, pushSats: number, satsPerVByte: number): Promise<OpenStatusUpdate> {
+    async OpenChannel(destination: string, closeAddress: string, fundingAmount: number, pushSats: number, satsPerVByte: number, outpoints: OutPoint[] = []): Promise<OpenStatusUpdate> {
         this.log(DEBUG, "Opening channel")
         const abortController = new AbortController()
         const req = OpenChannelReq(destination, closeAddress, fundingAmount, pushSats, satsPerVByte)
+        req.outpoints = outpoints
         const stream = this.lightning.openChannel(req, { abort: abortController.signal })
         return new Promise((res, rej) => {
+            let finish: (action: () => void) => void
+            const timeout = setTimeout(() => {
+                this.log(ERROR, "openChannel timed out after", CHANNEL_STREAM_TIMEOUT_MS, "ms")
+                finish(() => rej(new Error("openChannel timed out")))
+            }, CHANNEL_STREAM_TIMEOUT_MS)
+            finish = settleOnce(() => {
+                clearTimeout(timeout)
+                abortController.abort()
+            })
             stream.responses.onMessage(message => {
                 this.log(DEBUG, "open channel message", message)
                 switch (message.update.oneofKind) {
                     case 'chanPending':
-                        res(message)
+                        finish(() => res(message))
                         break
                 }
             })
             stream.responses.onError(error => {
+                if (abortController.signal.aborted) {
+                    return
+                }
                 this.log(ERROR, "open channel error", error)
-                rej(error)
+                finish(() => rej(error))
             })
         })
     }
 
     async CloseChannel(fundingTx: string, outputIndex: number, force: boolean, satPerVByte: number): Promise<PendingUpdate> {
         this.log(DEBUG, "Closing channel")
+        const abortController = new AbortController()
         const stream = this.lightning.closeChannel({
             deliveryAddress: "",
             force: force,
@@ -1483,19 +1511,33 @@ export default class {
                 },
                 outputIndex: outputIndex
             },
-        }, DeadLineMetadata())
+        }, { abort: abortController.signal })
         return new Promise((res, rej) => {
+            let finish: (action: () => void) => void
+            const timeout = setTimeout(() => {
+                this.log(ERROR, "closeChannel timed out after", CHANNEL_STREAM_TIMEOUT_MS, "ms")
+                finish(() => rej(new Error("closeChannel timed out")))
+            }, CHANNEL_STREAM_TIMEOUT_MS)
+            finish = settleOnce(() => {
+                clearTimeout(timeout)
+                abortController.abort()
+            })
             stream.responses.onMessage(message => {
                 this.log(DEBUG, "close channel message", message)
                 switch (message.update.oneofKind) {
-                    case 'closePending':
-                        res(message.update.closePending)
+                    case 'closePending': {
+                        const { closePending } = message.update
+                        finish(() => res(closePending))
                         break
+                    }
                 }
             })
             stream.responses.onError(error => {
+                if (abortController.signal.aborted) {
+                    return
+                }
                 this.log(ERROR, "close channel error", error)
-                rej(error)
+                finish(() => rej(error))
             })
         })
     }

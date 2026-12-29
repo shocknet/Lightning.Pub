@@ -71,6 +71,7 @@ export class Watchdog {
         this.startedAtUnix = Math.floor(Date.now() / 1000)
         const info = await this.lnd.GetInfo()
         this.lndPubKey = info.identityPubkey
+        await this.liquidityManager.restoreLocalLeasePaymentHash(this.lndPubKey)
         await this.getTracker()
         const totalUsersBalance = await this.storage.paymentStorage.GetTotalUsersBalance()
         this.utils.stateBundler.AddBalancePoint('usersBalance', totalUsersBalance)
@@ -255,7 +256,7 @@ export class Watchdog {
         const paymentFound = await this.storage.paymentStorage.GetMaxPaymentIndex()
         const maxFromDb = paymentFound.length > 0 ? paymentFound[0].paymentIndex : 0
         const knownMaxIndex = Math.max(maxFromDb, this.latestPaymentIndexOffset)
-        const newLatest = await this.lnd.GetLatestPaymentIndex(knownMaxIndex)
+        const newLatest = await this.lnd.GetLatestPaymentIndex(knownMaxIndex, this.liquidityManager.localLeasePaymentHash)
         const historyMismatch = newLatest > knownMaxIndex
         const deny = await this.checkBalanceUpdate(deltaLnd, deltaUsers)
         if (historyMismatch) {

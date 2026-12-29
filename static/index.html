@@ -58,7 +58,7 @@
               fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
               <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
             </svg></span>
-          <span>Liquidity automation handles the operational work so you can receive payments instantly.</span>
+          <span>Liquidity automation opens channels so you can receive Lightning payments.</span>
         </li>
         <li class="welcome-feature">
           <span class="welcome-feature-icon" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24"
@@ -485,7 +485,7 @@
               </button>
             </span>
             <div class="question-content" x-show="showLiquidityQuestion" x-cloak style="display: none;">
-              Automation helps reduce the fees you pay by trusting peers temporarily, until your node balance is sufficient to open a balanced Lightning channel.
+              Automatically opens your first channel and buys inbound liquidity from your node's balance so you can send and receive. Channel and network fees apply.
               <button type="button" class="icon-button close-button" @click="showLiquidityQuestion = false">
                 <img src="img/close.svg" alt="" />
               </button>

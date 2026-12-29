@@ -12,10 +12,12 @@ export default async (T: StorageTestBase) => {
     const db = T.storage.liquidityStorage
     const liquiditySettings = { liquidityProviderPub: pub, providerRelayUrl: '', disableLiquidityProvider: false, useOnlyLiquidityProvider: false }
     const lspSettings = LoadLSPSettingsFromEnv({})
-    assert.equal(lspSettings.channelThreshold, 500_000)
+    assert.equal(lspSettings.channelThreshold, 250_000)
+    assert.equal(LoadLSPSettingsFromEnv({ LSP_CHANNEL_THRESHOLD: '500000' }).channelThreshold, 500_000)
+    assert.equal(LoadLSPSettingsFromEnv({ LSP_CHANNEL_THRESHOLD: '0' }).channelThreshold, 0)
     const settings = { getSettings: () => ({ liquiditySettings, lspSettings }) } as any
     const utils = { stateBundler: { AddBalancePoint() {}, AddTxPoint() {}, AddTxPointFailed() {} } } as any
-    let balance = 502_999
+    let balance = 251_499
     let observed = 0
     let remote = 0
     let pending = false
@@ -27,6 +29,8 @@ export default async (T: StorageTestBase) => {
     const payments: string[] = []
     const drains: number[] = []
     const sizes: string[] = []
+    const peer = '03' + 'b'.repeat(64)
+    let flashRequests = 0
     await db.CreateTrackedProvider('lnPub', pub, balance)
     const provider = new LiquidityProvider(() => liquiditySettings, utils,
         async () => { observed = provider.GetLatestBalance() },
@@ -51,10 +55,11 @@ export default async (T: StorageTestBase) => {
     const lnd = {
         ChannelBalance: async () => ({ remote }),
         ListPendingChannels: async () => ({ pendingOpenChannels: pending ? [{}] : [] }),
-        GetInfo: async () => ({ uris: ['node@host'], syncedToChain: true, blockHeight: height }),
+        GetInfo: async () => ({ identityPubkey: '02' + 'c'.repeat(64), uris: [], syncedToChain: true, blockHeight: height }),
+        ListPeers: async () => ({ peers: [{ pubKey: peer }] }),
         ListChannels: async () => ({ channels: funded ? [{ chanId: String(105n << 40n) }] : [] }),
         ListClosedChannels: async () => ({ channels: [] }),
-        DecodeInvoice: async () => ({ numSatoshis: 3000 }),
+        DecodeInvoice: async () => ({ numSatoshis: 3000, destination: peer }),
         NewInvoice: async (amount: number, _: string, expiry: number, opts: { useProvider: boolean }) => {
             if (!opts.useProvider) drains.push(amount)
             return { payRequest: 'drain-' + drains.length }
@@ -63,10 +68,18 @@ export default async (T: StorageTestBase) => {
     const createManager = () => {
         const manager = new LiquidityManager(settings, T.storage, utils, provider, lnd, { HasProviderRugPulled: () => false } as any)
         manager.olympusLSP.getInfo = async () => { throw new Error('unavailable') }
-        manager.flashsatsLSP.getInfo = async () => ({ options: { min_initial_client_balance_sat: '0', max_channel_expiry_blocks: 2000 } })
-        manager.flashsatsLSP.createOrder = async req => {
-            sizes.push(req.lspBalance)
-            return { order_id: '1', payment: { state: 'EXPECT_PAYMENT', bolt11_invoice: 'lease', fee_total_sat: '3000', order_total_sat: '3000' } }
+        manager.flashsatsLSP.getInfo = async () => { flashRequests++; throw new Error('below minimum') }
+        manager.megalithLSP.getInfo = async () => ({
+            min_initial_client_balance_sat: '0', min_required_channel_confirmations: 0, min_funding_confirms_within_blocks: 6,
+            min_channel_balance_sat: '150000', max_channel_balance_sat: '30000000', max_channel_expiry_blocks: 13_140,
+            min_initial_lsp_balance_sat: '150000', max_initial_lsp_balance_sat: '30000000', uris: [peer + '@64.23.162.51:9735']
+        })
+        manager.megalithLSP.createOrder = async req => {
+            sizes.push(req.lsp_balance_sat)
+            return { ...req, order_id: '1', order_state: 'CREATED', payment: { bolt11: {
+                state: 'EXPECT_PAYMENT', invoice: 'lease', fee_total_sat: '3000', order_total_sat: '3000',
+                expires_at: new Date(Date.now() + 3_600_000).toISOString()
+            } } }
         }
         return manager
     }
@@ -74,14 +87,16 @@ export default async (T: StorageTestBase) => {
     await first.onNewBlock()
     assert.equal((await first.shouldOpenChannel()).shouldOpen, false)
     await live!({ latest_balance: ++balance, operation: { type: UserOperationType.INCOMING_INVOICE, amount: 1 } })
-    assert.equal(observed, 503_000)
+    assert.equal(observed, 251_500)
     assert.equal((await first.shouldOpenChannel()).shouldOpen, true)
     pending = true
     await first.onNewBlock()
     assert.deepEqual(payments, [])
     pending = false
     await Promise.all([first.onNewBlock(), first.afterInInvoicePaid()])
-    assert.deepEqual(sizes, ['628750'])
+    assert.deepEqual(sizes, ['314375'])
+    assert.equal(flashRequests, 0)
+    assert.equal((await db.GetLatestLspOrder())?.service_name, 'megalith')
     assert.deepEqual(payments, ['lease'])
     assert.equal((await db.GetLatestLspOrder())?.total_paid, 0)
     assert.equal((await db.GetLatestLspOrder())?.funding_deadline, 106)
@@ -127,16 +142,17 @@ export default async (T: StorageTestBase) => {
     balance = 600_000
     await recovered.onNewBlock()
     assert.equal(sizes.length, 1)
-    lspSettings.channelThreshold = 500_000
+    lspSettings.channelThreshold = 250_000
     await createManager().onNewBlock()
     height = 107
     await createManager().onNewBlock()
     assert.equal(sizes.length, 1)
     funded = true
     const next = createManager()
-    lnd.DecodeInvoice = async () => ({ numSatoshis: 4000 })
+    lnd.DecodeInvoice = async () => ({ numSatoshis: 4000, destination: peer })
     await next.onNewBlock()
-    assert.deepEqual(sizes, ['628750', '750000'])
+    assert.deepEqual(sizes, ['314375', '750000'])
+    assert.equal(flashRequests, 0)
     assert.equal(payments.length, 4)
 
     // No default provider unless explicitly configured.
@@ -146,7 +162,7 @@ export default async (T: StorageTestBase) => {
         const defaultLiquidity = LoadLiquiditySettingsFromEnv({})
         assert.equal(defaultLiquidity.liquidityProviderPub, '')
         assert.equal(defaultLiquidity.providerRelayUrl, '')
-        assert.equal(defaultLiquidity.disableLiquidityProvider, true)
+        assert.equal(defaultLiquidity.disableLiquidityProvider, false)
     } finally {
         if (previousProvider !== undefined) process.env.PROVIDER_NPROFILE = previousProvider
     }

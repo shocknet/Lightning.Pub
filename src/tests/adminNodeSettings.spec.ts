@@ -133,12 +133,12 @@ const testPolarityHelpers = (T: StorageTestBase) => {
     T.d("automation on means disableLiquidityProvider is false")
 }
 
-const testDefaultAutomationOff = async (h: Harness) => {
-    h.T.d("starting testDefaultAutomationOff")
+const testDefaultAutomationOn = async (h: Harness) => {
+    h.T.d("starting testDefaultAutomationOn")
     const disable = h.settings.getSettings().liquiditySettings.disableLiquidityProvider
-    h.T.expect(disable).to.equal(true)
-    h.T.expect(automationEnabled(disable)).to.equal(false)
-    h.T.d("no env set: automation defaults off without PROVIDER_NPROFILE")
+    h.T.expect(disable).to.equal(false)
+    h.T.expect(automationEnabled(disable)).to.equal(true)
+    h.T.d("no env set: automation defaults on even without PROVIDER_NPROFILE")
 }
 
 const testWizardConfiguredPersists = async (h: Harness) => {
@@ -156,13 +156,13 @@ const testWizardConfiguredPersists = async (h: Harness) => {
 
 const testToggleAutomationPersists = async (h: Harness) => {
     h.T.d("starting testToggleAutomationPersists")
-    const on = await h.settings.updateDisableLiquidityProvider(disableLiquidityFromAutomation(true))
-    h.T.expect(on).to.equal(true)
-    h.T.expect(automationEnabled(h.settings.getSettings().liquiditySettings.disableLiquidityProvider)).to.equal(true)
-
     const off = await h.settings.updateDisableLiquidityProvider(disableLiquidityFromAutomation(false))
     h.T.expect(off).to.equal(true)
     h.T.expect(automationEnabled(h.settings.getSettings().liquiditySettings.disableLiquidityProvider)).to.equal(false)
+
+    const on = await h.settings.updateDisableLiquidityProvider(disableLiquidityFromAutomation(true))
+    h.T.expect(on).to.equal(true)
+    h.T.expect(automationEnabled(h.settings.getSettings().liquiditySettings.disableLiquidityProvider)).to.equal(true)
     h.T.d("toggling use-automation writes the inverted disable flag")
 }
 
@@ -494,7 +494,7 @@ export default async (T: StorageTestBase) => {
     testPolarityHelpers(T)
     testRemoteBackupMapping(T)
     const h = await setupHarness(T)
-    await testDefaultAutomationOff(h)
+    await testDefaultAutomationOn(h)
     await testWizardConfiguredPersists(h)
     await testToggleAutomationPersists(h)
     await testEnvLockRefusesDisable(h)

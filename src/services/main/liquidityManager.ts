@@ -2,11 +2,12 @@ import { getLogger } from "../helpers/logger.js"
 import { Utils } from "../helpers/utilsWrapper.js"
 import { LiquidityProvider } from "./liquidityProvider.js"
 import LND from "../lnd/lnd.js"
-import { FlashsatsLSP, FUNDING_BLOCKS, OlympusLSP } from "../lnd/lsp.js"
+import { FlashsatsLSP, FUNDING_BLOCKS, MegalithLSP, OlympusLSP } from "../lnd/lsp.js"
 import Storage from '../storage/index.js'
 import { defaultInvoiceExpiry } from "../storage/paymentStorage.js"
 import { RugPullTracker } from "./rugPullTracker.js"
 import SettingsManager from "./settingsManager.js"
+import { LiquidityBootstrap } from "./liquidityBootstrap.js"
 
 export class LiquidityManager {
     settings: SettingsManager
@@ -16,6 +17,8 @@ export class LiquidityManager {
     lnd: LND
     olympusLSP: OlympusLSP
     flashsatsLSP: FlashsatsLSP
+    megalithLSP: MegalithLSP
+    private bootstrap: LiquidityBootstrap
     log = getLogger({ component: "liquidityManager" })
     private automationRunning = false
     private nextQuoteAt = 0
@@ -31,11 +34,17 @@ export class LiquidityManager {
         this.utils = utils
         this.olympusLSP = new OlympusLSP(settings, lnd)
         this.flashsatsLSP = new FlashsatsLSP(settings, lnd)
+        this.megalithLSP = new MegalithLSP(settings, lnd)
+        this.bootstrap = new LiquidityBootstrap(settings, storage, lnd)
     }
 
+    get localLeasePaymentHash() { return this.bootstrap.paymentHash }
+    restoreLocalLeasePaymentHash = (identity: string) => this.bootstrap.restorePaymentHash(identity)
+
     GetPaidFees = () => {
-        this.utils.stateBundler.AddBalancePoint('feesPaidForLiquidity', this.feesPaid)
-        return this.feesPaid
+        const total = this.feesPaid + this.bootstrap.feesPaid
+        this.utils.stateBundler.AddBalancePoint('feesPaidForLiquidity', total)
+        return total
     }
 
     onNewBlock = () => this.runAutomation(true)
@@ -45,7 +54,15 @@ export class LiquidityManager {
         if (this.automationRunning) return
         this.automationRunning = true
         try {
-            if (this.settings.getSettings().liquiditySettings.useOnlyLiquidityProvider || !this.liquidityProvider.IsReady()) return
+            const { liquiditySettings } = this.settings.getSettings()
+            if (liquiditySettings.useOnlyLiquidityProvider) return
+            // A configured upstream that is temporarily offline must never
+            // cause a switch to spending from the local wallet.
+            if (!liquiditySettings.liquidityProviderPub) {
+                if (block) await this.bootstrap.onNewBlock(this.findQuote)
+                return
+            }
+            if (liquiditySettings.disableLiquidityProvider || !this.liquidityProvider.IsReady()) return
             if (block) {
                 // Catch balances left at startup or missed during a relay outage.
                 const state = await this.liquidityProvider.GetUserState()
@@ -204,6 +221,10 @@ export class LiquidityManager {
     private async previousOrderBlocksPurchase(eligible: boolean) {
         const order = await this.storage.liquidityStorage.GetLatestLspOrder()
         if (!order) return false
+        if (!order.total_paid && order.provider_pubkey.length === 66) {
+            // The operator configured an upstream after a local payment attempt.
+            return this.bootstrap.reconcile(order)
+        }
         if (order.total_paid === 0 && order.provider_pubkey === this.liquidityProvider.GetProviderPubkey()) {
             // A missing invoice may be a delayed request. A pending or unreachable
             // provider is not evidence of failure, even after the funding window.
@@ -235,6 +256,24 @@ export class LiquidityManager {
         return true
     }
 
+    private findQuote = async (maxSpendable: number, channelSize: number) => {
+        const lsps = [this.olympusLSP, this.flashsatsLSP, this.megalithLSP]
+        const quotes = await Promise.all(lsps.map(async lsp => {
+            try {
+                const quote = await lsp.quoteChannel(maxSpendable, channelSize)
+                return quote ? { ...quote, service: lsp.service } : null
+            } catch (err: any) {
+                this.log("LSP quote failed", lsp.service, err.message || err)
+                return null
+            }
+        }))
+        let best: (typeof quotes)[number] = null
+        for (const quote of quotes) {
+            if (quote && (!best || quote.totalSats < best.totalSats)) best = quote
+        }
+        return best
+    }
+
     private async orderChannelIfNeeded(block: boolean) {
         const eligibility = Date.now() >= this.nextQuoteAt && await this.shouldOpenChannel()
         if (!eligibility || !eligibility.shouldOpen) {
@@ -250,30 +289,22 @@ export class LiquidityManager {
         const balance = this.liquidityProvider.GetLatestBalance()
         const channelSize = Math.ceil(balance * 1.25)
         if (!Number.isSafeInteger(channelSize) || channelSize <= 0) return
-        for (const [service, lsp] of [['olympus', this.olympusLSP], ['flashsats', this.flashsatsLSP]] as const) {
-            let quote
-            try {
-                quote = await lsp.quoteChannel(eligibility.maxSpendable, channelSize)
-            } catch (err: any) {
-                this.log("LSP quote failed", service, err.message || err)
-                continue
-            }
-            if (!quote) continue
-            // Balances, pending channels and admin settings can change during the quote.
-            const { blockHeight, syncedToChain } = await this.lnd.GetInfo()
-            if (!syncedToChain || !Number.isSafeInteger(blockHeight) || blockHeight <= 0) return
-            const current = await this.shouldOpenChannel()
-            if (!current.shouldOpen || quote.totalSats > current.maxSpendable ||
-                this.liquidityProvider.GetLatestBalance() !== balance) return
-            const order = await this.storage.liquidityStorage.SaveLspOrder({
-                funding_deadline: blockHeight + FUNDING_BLOCKS, provider_pubkey: this.liquidityProvider.GetProviderPubkey(),
-                service_name: service, invoice: quote.invoice, order_id: quote.orderId, total_paid: 0, fees: 0
-            })
-            // Never fall through to another LSP after a payment attempt.
-            await this.liquidityProvider.PayInvoice(quote.invoice, quote.totalSats, 'system', undefined,
-                (amount, fee) => this.settlePayment(order.invoice, amount, fee, order.serial_id))
-            this.log("requested channel", service, channelSize)
-            return
-        }
+        const quote = await this.findQuote(eligibility.maxSpendable, channelSize)
+        if (!quote) return
+        // Balances, pending channels and admin settings can change during the quote.
+        const { blockHeight, syncedToChain } = await this.lnd.GetInfo()
+        if (!syncedToChain || !Number.isSafeInteger(blockHeight) || blockHeight <= 0) return
+        const current = await this.shouldOpenChannel()
+        if (!current.shouldOpen || quote.totalSats > current.maxSpendable || !this.liquidityProvider.IsReady() ||
+            this.liquidityProvider.GetLatestBalance() !== balance || quote.expiresAt <= Date.now() ||
+            !(quote.totalSats / channelSize <= this.settings.getSettings().lspSettings.maxRelativeFee)) return
+        const order = await this.storage.liquidityStorage.SaveLspOrder({
+            funding_deadline: blockHeight + FUNDING_BLOCKS, provider_pubkey: this.liquidityProvider.GetProviderPubkey(),
+            service_name: quote.service, invoice: quote.invoice, order_id: quote.orderId, total_paid: 0, fees: 0
+        })
+        // Never fall through to another LSP after a payment attempt.
+        await this.liquidityProvider.PayInvoice(quote.invoice, quote.totalSats, 'system', undefined,
+            (amount, fee) => this.settlePayment(order.invoice, amount, fee, order.serial_id))
+        this.log("requested channel", quote.service, channelSize)
     }
 }

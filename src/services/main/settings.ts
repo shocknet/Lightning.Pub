@@ -186,17 +186,22 @@ export type LSPSettings = {
     olympusServiceUrl: string // hot setting
     voltageServiceUrl: string // unused?
     flashsatsServiceUrl: string // hot setting
+    megalithServiceUrl: string // hot setting
+    bootstrapPeer: string
     channelThreshold: number // hot setting
     maxRelativeFee: number // hot setting
 }
 
 export const LoadLSPSettingsFromEnv = (dbEnv: Record<string, string | undefined>, addToDb?: EnvCacher): LSPSettings => {
-    const olympusServiceUrl = chooseEnv("OLYMPUS_LSP_URL", dbEnv, "https://lsps1.lnolymp.us/api/v1", addToDb)
+    const olympusServiceUrl = chooseEnv("OLYMPUS_LSP_URL", dbEnv, "https://lsps1.zeuslsp.com/api/v1", addToDb)
     const voltageServiceUrl = chooseEnv("VOLTAGE_LSP_URL", dbEnv, "https://lsp.voltageapi.com/api/v1", addToDb)
     const flashsatsServiceUrl = chooseEnv("FLASHSATS_LSP_URL", dbEnv, "https://lsp.flashsats.xyz/lsp/channel", addToDb)
+    const megalithServiceUrl = chooseEnv("MEGALITH_LSP_URL", dbEnv, "https://megalithic.me/api/lsps1/v1", addToDb)
+    // An explicitly empty value disables on-chain bootstrap while keeping local leases available.
+    const bootstrapPeer = process.env.LSP_BOOTSTRAP_PEER?.trim() ?? "0301c3924df01f1a376ab20ce9273ee2c4a1f2354c3400e6357d3d4144981ae728@5.161.58.236:9735"
     const channelThreshold = chooseEnvInt("LSP_CHANNEL_THRESHOLD", dbEnv, DEFAULT_LSP_CHANNEL_THRESHOLD, addToDb)
-    const maxRelativeFee = chooseEnvInt("LSP_MAX_FEE_BPS", dbEnv, 100, addToDb) / 10000
-    return { olympusServiceUrl, voltageServiceUrl, channelThreshold, maxRelativeFee, flashsatsServiceUrl }
+    const maxRelativeFee = chooseEnvInt("LSP_MAX_FEE_BPS", dbEnv, 350, addToDb) / 10000
+    return { olympusServiceUrl, voltageServiceUrl, channelThreshold, maxRelativeFee, flashsatsServiceUrl, megalithServiceUrl, bootstrapPeer }
 
 }
 
@@ -252,7 +257,6 @@ export const LoadLiquiditySettingsFromEnv = (
             : { liquidityProviderPub: "", providerRelayUrl: "" }
 
     const disableLiquidityProvider = chooseEnvBool("DISABLE_LIQUIDITY_PROVIDER", dbEnv, false, addToDb)
-        || !resolved.liquidityProviderPub
         || resolved.liquidityProviderPub === "null"
     const useOnlyLiquidityProvider = chooseEnvBool("USE_ONLY_LIQUIDITY_PROVIDER", dbEnv, false, addToDb)
 
