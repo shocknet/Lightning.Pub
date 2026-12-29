@@ -36,20 +36,15 @@ export default class {
         }
     }
 
-    private async resolveOwnerApplication(ownerUserId: string) {
-        const ownedApp = await this.storage.applicationStorage.IsApplicationOwner(ownerUserId)
-        if (ownedApp) return ownedApp
-        const [ownerAppUser] = await this.storage.applicationStorage.GetAllAppUsersFromUser(ownerUserId)
-        if (ownerAppUser) return ownerAppUser.application
-        throw new Error("product owner has no linked application")
-    }
-
     async NewProductInvoice(id: string): Promise<Types.NewInvoiceResponse> {
         const product = await this.storage.productStorage.GetProduct(id)
-        const linkedApplication = await this.resolveOwnerApplication(product.owner.user_id)
+        const [ownerAppUser] = await this.storage.applicationStorage.GetAllAppUsersFromUser(product.owner.user_id)
+        if (!ownerAppUser) {
+            throw new Error("product owner has no linked application")
+        }
         const productInvoice = await this.paymentManager.NewInvoice(product.owner.user_id, {
             amountSats: product.price_sats, memo: product.name
-        }, { product, expiry: defaultInvoiceExpiry, linkedApplication })
+        }, { product, expiry: defaultInvoiceExpiry, linkedApplication: ownerAppUser.application })
         return {
             invoice: productInvoice.invoice
         }

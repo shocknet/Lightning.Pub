@@ -44,7 +44,7 @@ export default async (T: StorageTestBase) => {
 }
 
 const testProductInvoiceLinksOwnerApplication = async (T: StorageTestBase) => {
-    T.d("ProductManager.NewProductInvoice attaches linkedApplication for app users and app owners")
+    T.d("ProductManager.NewProductInvoice attaches linkedApplication for app users")
     const app = await T.storage.applicationStorage.AddApplication("product-invoice-app", true)
     const managedUser = await T.storage.applicationStorage.AddApplicationUser(app, "product-seller", 0)
     const orphanUser = await T.storage.StartTransaction(tx => T.storage.userStorage.AddUser(0, tx))
@@ -54,11 +54,6 @@ const testProductInvoiceLinksOwnerApplication = async (T: StorageTestBase) => {
     const managedRes = await pm.NewProductInvoice(managedProduct.id)
     const managedInvoice = await T.storage.paymentStorage.GetInvoiceOwner(managedRes.invoice)
     expect(managedInvoice?.linkedApplication?.app_id).to.equal(app.app_id)
-
-    const ownerProduct = await pm.AddProduct(app.owner.user_id, { name: "owner-widget", price_sats: 250 })
-    const ownerRes = await pm.NewProductInvoice(ownerProduct.id)
-    const ownerInvoice = await T.storage.paymentStorage.GetInvoiceOwner(ownerRes.invoice)
-    expect(ownerInvoice?.linkedApplication?.app_id).to.equal(app.app_id)
 
     const orphanProduct = await pm.AddProduct(orphanUser.user_id, { name: "orphan-widget", price_sats: 50 })
     await expectThrowsAsync(pm.NewProductInvoice(orphanProduct.id), "product owner has no linked application")
