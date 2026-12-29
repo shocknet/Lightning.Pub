@@ -105,7 +105,7 @@ export default class {
         this.metricsManager = new MetricsManager(this.storage, this.lnd)
         this.notificationsManager = new NotificationsManager(this.settings, this.storage)
         this.paymentSideEffects = new PaymentSideEffects(this.storage, this.utils, this.notificationsManager)
-        this.paymentManager = new PaymentManager(this.storage, this.metricsManager, this.lnd, adminManager.swaps, this.settings, this.liquidityManager, this.paymentSideEffects, this.utils, this.addressPaidCb, this.newBlockCb, this.backupManager, this.outgoingInvoiceFailedCb)
+        this.paymentManager = new PaymentManager(this.storage, this.metricsManager, this.lnd, adminManager.swaps, this.settings, this.liquidityManager, this.paymentSideEffects, this.utils, this.addressPaidCb, this.newBlockCb, this.backupManager, this.outgoingInvoiceFailedCb, this.invoicePaidCb)
         this.productManager = new ProductManager(this.storage, this.paymentManager, this.settings, this.backupManager)
         this.applicationManager = new ApplicationManager(this.storage, this.settings, this.paymentManager, this.backupManager)
         this.appUserManager = new AppUserManager(this.storage, this.settings, this.applicationManager, this.backupManager)
@@ -254,7 +254,7 @@ export default class {
                         throw new Error("unable to flag chain transaction as paid")
                     }
                     const addressData = `${userAddress.address}:${tx_hash}`
-                    this.storage.eventsLog.LogEvent({ type: 'address_paid', userId: userAddress.user.user_id, appId: userAddress.linkedApplication!.app_id, appUserId: "", balance: userAddress.user.balance_sats, data: addressData, amount })
+                    this.storage.LogEventAfterCommit(tx, { type: 'address_paid', userId: userAddress.user.user_id, appId: userAddress.linkedApplication!.app_id, appUserId: "", balance: userAddress.user.balance_sats, data: addressData, amount })
                     await this.storage.userStorage.IncrementUserBalance(userAddress.user.user_id, amount - serviceFee, addressData, tx)
                     if (serviceFee > 0) {
                         await this.storage.userStorage.IncrementUserBalance(userAddress.linkedApplication!.owner.user_id, serviceFee, 'fees', tx)
@@ -335,7 +335,10 @@ export default class {
         await this.debitManager.releaseK1ForFailedInvoice(invoice, txId)
     }
 
-    invoicePaidCb: InvoicePaidCb = async (paymentRequest, amount, used) => {
+    invoicePaidCb: InvoicePaidCb = (paymentRequest, amount, used) =>
+        this.handlePaidInvoice(paymentRequest, amount, used)
+
+    async handlePaidInvoice(paymentRequest: string, amount: number, used: 'lnd' | 'provider' | 'internal') {
         const log = getLogger({})
         const userInvoice = await this.storage.paymentStorage.GetInvoiceOwner(paymentRequest)
         if (!userInvoice) {
@@ -352,7 +355,7 @@ export default class {
             })
 
         } catch (err: any) {
-            this.utils.stateBundler.AddTxPointFailed('invoiceWasPaid', amount, { used, from: 'system' }, userInvoice.linkedApplication!.app_id)
+            this.utils.stateBundler.AddTxPointFailed('invoiceWasPaid', amount, { used, from: 'system' }, userInvoice.linkedApplication?.app_id)
             log(ERROR, "cannot process paid invoice", err.message || "")
             return
         }

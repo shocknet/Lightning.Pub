@@ -175,6 +175,7 @@ export const initMainHandler = async (log: PubLogger, settingsManager: SettingsM
         return undefined
     }
     await mainHandler.paymentManager.checkPaymentStatus()
+    await mainHandler.paymentManager.checkMissedInvoices()
     await mainHandler.paymentManager.checkMissedChainTxs()
     await mainHandler.paymentManager.CleanupOldUnpaidInvoices()
     await mainHandler.appUserManager.CleanupInactiveUsers()

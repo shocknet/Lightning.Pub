@@ -677,8 +677,12 @@ export default class {
         this.log(DEBUG, "Subscribing to channel events")
         const stream = this.lightning.subscribeChannelEvents({}, { abort: this.abortController.signal })
         stream.responses.onMessage(async channel => {
-            const channels = await this.ListChannels()
-            this.channelEventCb(channel, channels.channels)
+            try {
+                const channels = await this.ListChannels()
+                await this.channelEventCb(channel, channels.channels)
+            } catch (err: any) {
+                this.log(ERROR, "error handling channel event", err?.message || err)
+            }
         })
         stream.responses.onError(error => {
             this.log(ERROR, "Error with subscribeChannelEvents stream")
@@ -707,7 +711,9 @@ export default class {
         const { blockHeight } = await this.GetInfo()
         const stream = this.chainNotifier.registerBlockEpochNtfn({ height: blockHeight, hash: Buffer.alloc(0) }, { abort: this.abortController.signal })
         stream.responses.onMessage(block => {
-            this.newBlockCb(block.height)
+            Promise.resolve(this.newBlockCb(block.height)).catch((err: any) => {
+                this.log(ERROR, "error handling new block", err?.message || err)
+            })
         })
         stream.responses.onError(error => {
             this.log(ERROR, "Error with new block stream")
@@ -733,7 +739,9 @@ export default class {
             if (tx.numConfirmations === 0) { // only process pending transactions, confirmed transaction are processed by the newBlock CB
                 tx.outputDetails.forEach(output => {
                     if (output.isOurAddress) {
-                        this.addressPaidCb({ hash: tx.txHash, index: Number(output.outputIndex) }, output.address, Number(output.amount), 'lnd')
+                        Promise.resolve(this.addressPaidCb({ hash: tx.txHash, index: Number(output.outputIndex) }, output.address, Number(output.amount), 'lnd')).catch((err: any) => {
+                            this.log(ERROR, "error handling paid address", err?.message || err)
+                        })
                     }
                 })
             }
@@ -762,7 +770,9 @@ export default class {
                 if (invoice.state === Invoice_InvoiceState.CANCELED) {
                     this.log(INFO, "Partial MPP invoice canceled with collected funds; crediting amtPaidSat", { amtPaidSat: collected })
                 }
-                this.invoicePaidCb(invoice.paymentRequest, collected, 'lnd')
+                Promise.resolve(this.invoicePaidCb(invoice.paymentRequest, collected, 'lnd')).catch((err: any) => {
+                    this.log(ERROR, "error handling paid invoice", err?.message || err)
+                })
             }
         })
         let restarted = false
@@ -1301,6 +1311,39 @@ export default class {
         } catch (err: any) {
             this.log(DEBUG, "Invoice lookup for swap reconcile missed", err.message || err)
             return undefined
+        }
+    }
+
+    private decodePaymentHash(paymentRequest: string): Buffer | null {
+        try {
+            const decoded = decodeBolt11(paymentRequest)
+            const section = decoded.sections.find(s => s.name === 'payment_hash')
+            if (!section || typeof section.value !== 'string') return null
+            const rHash = Buffer.from(section.value, 'hex')
+            return rHash.length === 32 ? rHash : null
+        } catch {
+            return null
+        }
+    }
+
+    async LookupInvoiceCollectedSats(paymentRequest: string): Promise<number | null> {
+        if (this.liquidProvider.getSettings().useOnlyLiquidityProvider) {
+            return null
+        }
+        const rHash = this.decodePaymentHash(paymentRequest)
+        if (!rHash) {
+            return null
+        }
+        try {
+            const res = await this.lightning.lookupInvoice({ rHash, rHashStr: '' }, DeadLineMetadata())
+            return invoiceCollectedSats(res.response)
+        } catch (err: any) {
+            const msg = String(err?.message || err || '')
+            if (msg.toLowerCase().includes('unable to locate invoice')) {
+                this.log(DEBUG, "Invoice not found in LND during startup reconcile", msg)
+                return null
+            }
+            throw err
         }
     }
 

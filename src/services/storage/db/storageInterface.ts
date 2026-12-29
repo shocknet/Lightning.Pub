@@ -30,6 +30,7 @@ export class StorageInterface extends EventEmitter {
     private utils: Utils
     private dbType: 'main' | 'metrics'
     private log = getLogger({ component: 'StorageInterface' })
+    private afterCommit: Map<string, (() => void)[]> = new Map()
     constructor(utils: Utils) {
         super();
         this.initializeSubprocess();
@@ -64,6 +65,7 @@ export class StorageInterface extends EventEmitter {
         this.process.on('exit', (code: number, signal: string) => {
             this.log(ERROR, `Storage processor exited with code ${code} and signal ${signal}`);
             this.isConnected = false;
+            this.afterCommit.clear();
             if (code === 0) {
                 return
             }
@@ -163,7 +165,18 @@ export class StorageInterface extends EventEmitter {
     async EndTx<T>(txId: string, success: boolean, data: T): Promise<T> {
         const opId = Math.random().toString()
         const endTxOp: EndTxOperation<T> = success ? { type: 'endTx', opId, txId, success, data } : { type: 'endTx', opId, txId, success }
-        return this.handleOp<T>(endTxOp)
+        if (!success) {
+            this.afterCommit.delete(txId)
+            return this.handleOp<T>(endTxOp)
+        }
+        try {
+            const res = await this.handleOp<T>(endTxOp)
+            this.flushAfterCommit(txId)
+            return res
+        } catch (err) {
+            this.afterCommit.delete(txId)
+            throw err
+        }
     }
 
     async Tx<T>(exec: TX<T>, description?: string): Promise<T> {
@@ -177,6 +190,30 @@ export class StorageInterface extends EventEmitter {
         }
         await this.EndTx(txId, true, result)
         return result
+    }
+
+    /** Run cb once the transaction commits (or immediately if no txId). Dropped on rollback. */
+    AfterCommit(txId: string | undefined, cb: () => void) {
+        if (!txId) {
+            cb()
+            return
+        }
+        const callbacks = this.afterCommit.get(txId) || []
+        callbacks.push(cb)
+        this.afterCommit.set(txId, callbacks)
+    }
+
+    private flushAfterCommit(txId: string) {
+        const callbacks = this.afterCommit.get(txId)
+        if (!callbacks) return
+        this.afterCommit.delete(txId)
+        for (const cb of callbacks) {
+            try {
+                cb()
+            } catch (err: any) {
+                this.log(ERROR, 'afterCommit callback failed:', err?.message || String(err))
+            }
+        }
     }
 
     private handleOp<T>(op: IStorageOperation): Promise<T> {
@@ -223,6 +260,7 @@ export class StorageInterface extends EventEmitter {
             this.process.kill(0);
             this.isConnected = false;
             this.debug = false;
+            this.afterCommit.clear();
         }
     }
 }

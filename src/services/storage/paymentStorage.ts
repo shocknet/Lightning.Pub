@@ -156,8 +156,26 @@ export default class {
         return items
     }
 
-    async RemoveOldUnpaidInvoices(txId?: string) {
-        return this.dbs.Delete<UserReceivingInvoice>('UserReceivingInvoice', { paid_at_unix: 0, expires_at_unix: LessThan(Math.floor(Date.now() / 1000)) }, txId)
+    async GetUnpaidInvoices(txId?: string): Promise<UserReceivingInvoice[]> {
+        return this.dbs.Find<UserReceivingInvoice>('UserReceivingInvoice', { where: { paid_at_unix: 0 } }, txId)
+    }
+
+    async RemoveOldUnpaidInvoices(excludeSerialIds?: Set<number>, txId?: string) {
+        const now = Math.floor(Date.now() / 1000)
+        if (!excludeSerialIds || excludeSerialIds.size === 0) {
+            return this.dbs.Delete<UserReceivingInvoice>('UserReceivingInvoice', { paid_at_unix: 0, expires_at_unix: LessThan(now) }, txId)
+        }
+        const expired = await this.dbs.Find<UserReceivingInvoice>('UserReceivingInvoice', {
+            where: { paid_at_unix: 0, expires_at_unix: LessThan(now) },
+        }, txId)
+        let deleted = 0
+        for (const inv of expired) {
+            if (excludeSerialIds.has(inv.serial_id)) {
+                continue
+            }
+            deleted += await this.dbs.Delete<UserReceivingInvoice>('UserReceivingInvoice', { serial_id: inv.serial_id, paid_at_unix: 0 }, txId)
+        }
+        return deleted
     }
 
     async AddUserInvoice(user: User, invoice: string, options: InboundOptionals = { expiry: defaultInvoiceExpiry }, providerDestination?: string, txId?: string): Promise<UserReceivingInvoice> {

@@ -6,7 +6,7 @@ import UserStorage from "./userStorage.js";
 import PaymentStorage from "./paymentStorage.js";
 import MetricsStorage from "./metricsStorage.js";
 import MetricsEventStorage from "./tlv/metricsEventStorage.js";
-import EventsLogManager from "./eventsLog.js";
+import EventsLogManager, { LoggedEvent } from "./eventsLog.js";
 import { LiquidityStorage } from "./liquidityStorage.js";
 import DebitStorage from "./debitStorage.js"
 import OfferStorage from "./offerStorage.js"
@@ -139,6 +139,11 @@ export default class {
     Stop() {
         this.metricsEventStorage?.Stop()
         this.dbs.disconnect()
+    }
+
+    /** The event log is checked against the database at startup, so events of a rolled back transaction must not reach it. */
+    LogEventAfterCommit(txId: string | undefined, e: Omit<LoggedEvent, 'timestampMs'>) {
+        this.dbs.AfterCommit(txId, () => this.eventsLog.LogEvent(e))
     }
 
     StartTransaction<T>(exec: TX<T>, description?: string) {

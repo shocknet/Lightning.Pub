@@ -106,6 +106,7 @@ export default class {
     addressPaidCb: AddressPaidCb
     newBlockCb: NewBlockCb
     outgoingInvoiceFailedCb: OutgoingInvoiceFailedCb
+    invoicePaidCb: InvoicePaidCb
     log = getLogger({ component: "PaymentManager" })
     watchDog: Watchdog
     liquidityManager: LiquidityManager
@@ -120,10 +121,11 @@ export default class {
     private recoveredPendingProviderPayments = new Map<number, UserInvoicePayment>()
     private inFlightRecoverySerialIds = new Set<number>()
     private providerNotFoundCounts = new Map<number, number>()
+    private protectedUnpaidInvoiceIds = new Set<number>()
     private providerRecoveryTimer: NodeJS.Timeout | null = null
     providerRecoveryPollMs = 30 * 1000
     providerNotFoundConfirmations = 2
-    constructor(storage: Storage, metrics: Metrics, lnd: LND, swaps: Swaps, settings: SettingsManager, liquidityManager: LiquidityManager, sideEffects: PaymentSideEffects, utils: Utils, addressPaidCb: AddressPaidCb, newBlockCb: NewBlockCb, backupManager: BackupManager, outgoingInvoiceFailedCb: OutgoingInvoiceFailedCb) {
+    constructor(storage: Storage, metrics: Metrics, lnd: LND, swaps: Swaps, settings: SettingsManager, liquidityManager: LiquidityManager, sideEffects: PaymentSideEffects, utils: Utils, addressPaidCb: AddressPaidCb, newBlockCb: NewBlockCb, backupManager: BackupManager, outgoingInvoiceFailedCb: OutgoingInvoiceFailedCb, invoicePaidCb?: InvoicePaidCb) {
         this.storage = storage
         this.metrics = metrics
         this.settings = settings
@@ -137,6 +139,7 @@ export default class {
         this.addressPaidCb = addressPaidCb
         this.newBlockCb = newBlockCb
         this.outgoingInvoiceFailedCb = outgoingInvoiceFailedCb
+        this.invoicePaidCb = invoicePaidCb ?? lnd?.invoicePaidCb
         this.invoiceLock = new InvoiceLock()
         this.lnd?.liquidProvider?.SetRecoveredPaymentTerminalCb?.((invoice) => {
             this.onRecoveredProviderPaymentTerminal(invoice)
@@ -525,6 +528,58 @@ export default class {
             default:
                 break;
         }
+    }
+
+    async checkMissedInvoices(): Promise<number> {
+        const log = getLogger({ component: 'checkMissedInvoices' })
+        const protectedIds = (this.protectedUnpaidInvoiceIds ??= new Set<number>())
+        protectedIds.clear()
+        if (this.liquidityManager.settings.getSettings().liquiditySettings.useOnlyLiquidityProvider) {
+            log("USE_ONLY_LIQUIDITY_PROVIDER enabled, skipping missed invoice check")
+            return 0
+        }
+        const unpaid = await this.storage.paymentStorage.GetUnpaidInvoices()
+        let recovered = 0
+        for (const inv of unpaid) {
+            if (inv.liquidityProvider) {
+                continue
+            }
+            let collected: number | null
+            try {
+                collected = await this.lnd.LookupInvoiceCollectedSats(inv.invoice)
+            } catch (err: any) {
+                protectedIds.add(inv.serial_id)
+                log(ERROR, "failed to lookup unpaid invoice during startup reconcile", inv.serial_id, err?.message || err)
+                continue
+            }
+            if (collected === null || collected <= 0) {
+                continue
+            }
+            const before = await this.storage.paymentStorage.GetInvoiceOwner(inv.invoice)
+            if (!before || before.paid_at_unix > 0) {
+                continue
+            }
+            try {
+                await this.invoicePaidCb(inv.invoice, collected, 'lnd')
+            } catch (err: any) {
+                protectedIds.add(inv.serial_id)
+                log(ERROR, "failed to credit missed invoice during startup reconcile", inv.serial_id, err?.message || err)
+                continue
+            }
+            const after = await this.storage.paymentStorage.GetInvoiceOwner(inv.invoice)
+            if (after && after.paid_at_unix > 0) {
+                recovered++
+            } else {
+                protectedIds.add(inv.serial_id)
+                log(ERROR, "missed invoice was not marked paid after credit attempt, keeping row", inv.serial_id)
+            }
+        }
+        if (recovered > 0) {
+            log(`recovered ${recovered} missed settled invoice(s)`)
+        } else {
+            log("no missed settled invoices found")
+        }
+        return recovered
     }
 
     checkMissedChainTxs = async () => {
@@ -1096,7 +1151,7 @@ export default class {
         const isManagedUser = userInvoice.user.user_id !== userInvoice.linkedApplication.owner.user_id
         const fee = this.getReceiveServiceFee(Types.UserOperationType.INCOMING_INVOICE, amount, isManagedUser)
         const paidInvoice = await this.storage.paymentStorage.FlagInvoiceAsPaid(userInvoice, amount, fee, internal, txId)
-        this.storage.eventsLog.LogEvent({ type: 'invoice_paid', userId: paidInvoice.user.user_id, appId: paidInvoice.linkedApplication!.app_id, appUserId: "", balance: paidInvoice.user.balance_sats, data: invoice, amount })
+        this.storage.LogEventAfterCommit(txId, { type: 'invoice_paid', userId: paidInvoice.user.user_id, appId: paidInvoice.linkedApplication!.app_id, appUserId: "", balance: paidInvoice.user.balance_sats, data: invoice, amount })
         await this.storage.userStorage.IncrementUserBalance(paidInvoice.user.user_id, amount - fee, paidInvoice.invoice, txId)
         if (fee > 0) {
             await this.storage.userStorage.IncrementUserBalance(paidInvoice.linkedApplication!.owner.user_id, fee, 'fees', txId)
@@ -1249,7 +1304,7 @@ export default class {
         const txRecord = await this.storage.paymentStorage.AddAddressReceivingTransaction(userAddress, txOutput.hash, txOutput.index, amount, fee, internal, txBroadcastHeight, dbTxId)
         if (internal) {
             const addressData = `${userAddress.address}:${txOutput.hash}`
-            this.storage.eventsLog.LogEvent({ type: 'address_paid', userId: userAddress.user.user_id, appId: userAddress.linkedApplication!.app_id, appUserId: "", balance: userAddress.user.balance_sats, data: addressData, amount })
+            this.storage.LogEventAfterCommit(dbTxId, { type: 'address_paid', userId: userAddress.user.user_id, appId: userAddress.linkedApplication!.app_id, appUserId: "", balance: userAddress.user.balance_sats, data: addressData, amount })
             await this.storage.userStorage.IncrementUserBalance(userAddress.user.user_id, txRecord.paid_amount - fee, addressData, dbTxId)
             if (fee > 0) {
                 await this.storage.userStorage.IncrementUserBalance(userAddress.linkedApplication!.owner.user_id, fee, 'fees', dbTxId)
@@ -1711,7 +1766,7 @@ export default class {
 
     async CleanupOldUnpaidInvoices() {
         this.log("Cleaning up old unpaid invoices")
-        const affected = await this.storage.paymentStorage.RemoveOldUnpaidInvoices()
+        const affected = await this.storage.paymentStorage.RemoveOldUnpaidInvoices(this.protectedUnpaidInvoiceIds)
         this.log("Cleaned up", affected, "old unpaid invoices")
     }
 

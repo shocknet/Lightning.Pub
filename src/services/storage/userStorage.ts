@@ -107,7 +107,7 @@ export default class {
             throw new Error("unaffected ban user")
         }
         if (user.balance_sats > 0) {
-            this.eventsLog.LogEvent({ type: 'balance_decrement', userId, appId: "", appUserId: "", balance: user.balance_sats, data: 'ban', amount: user.balance_sats })
+            this.dbs.AfterCommit(txId, () => this.eventsLog.LogEvent({ type: 'balance_decrement', userId, appId: "", appUserId: "", balance: user.balance_sats, data: 'ban', amount: user.balance_sats }))
         }
         return user
     }
@@ -135,7 +135,7 @@ export default class {
             throw new Error("unaffected balance increment")
         }
         getLogger({ userId: userId, component: "balanceUpdates" })("incremented balance from", user.balance_sats, "sats, by", increment, "sats")
-        this.eventsLog.LogEvent({ type: 'balance_increment', userId, appId: "", appUserId: "", balance: user.balance_sats, data: reason, amount: increment })
+        this.dbs.AfterCommit(txId, () => this.eventsLog.LogEvent({ type: 'balance_increment', userId, appId: "", appUserId: "", balance: user.balance_sats, data: reason, amount: increment }))
     }
 
     async DecrementUserBalance(userId: string, decrement: number, reason: string, txId?: string) {
@@ -166,7 +166,7 @@ export default class {
             throw new Error("unaffected balance decrement")
         }
         getLogger({ userId: userId, component: "balanceUpdates" })("decremented balance from", user.balance_sats, "sats, by", decrement, "sats")
-        this.eventsLog.LogEvent({ type: 'balance_decrement', userId, appId: "", appUserId: "", balance: user.balance_sats, data: reason, amount: decrement })
+        this.dbs.AfterCommit(txId, () => this.eventsLog.LogEvent({ type: 'balance_decrement', userId, appId: "", appUserId: "", balance: user.balance_sats, data: reason, amount: decrement }))
     }
 
     async UpdateUser(userId: string, update: Partial<User>, txId?: string) {
