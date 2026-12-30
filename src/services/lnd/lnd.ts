@@ -86,6 +86,24 @@ export type LndHooks = {
 
 
 
+const extractUniquePaymentHash = (sections: ReturnType<typeof decodeBolt11>['sections']): string => {
+    let paymentHash: string | undefined
+    for (const section of sections) {
+        if (section.name !== 'payment_hash') continue
+        if (paymentHash !== undefined) {
+            throw new Error("Duplicate payment hash in invoice")
+        }
+        if (typeof section.value !== 'string' || !/^[0-9a-f]{64}$/i.test(section.value)) {
+            throw new Error("Invalid payment hash in invoice")
+        }
+        paymentHash = section.value.toLowerCase()
+    }
+    if (!paymentHash) {
+        throw new Error("Payment hash not found in invoice")
+    }
+    return paymentHash
+}
+
 export function invoiceCollectedSats(invoice: { state: Invoice_InvoiceState; amtPaidSat: bigint | number }): number | null {
     const paid = Number(invoice.amtPaidSat)
     if (invoice.state === Invoice_InvoiceState.SETTLED) {
@@ -882,21 +900,9 @@ export default class {
             // Use light-bolt11-decoder when LND is bypassed
             try {
                 const decoded = decodeBolt11(paymentRequest)
-                let numSatoshis = 0
-                let paymentHash = ''
-
-                for (const section of decoded.sections) {
-                    if (section.name === 'amount') {
-                        // Amount is in millisatoshis
-                        numSatoshis = Math.floor(Number(section.value) / 1000)
-                    } else if (section.name === 'payment_hash') {
-                        paymentHash = section.value as string
-                    }
-                }
-
-                if (!paymentHash) {
-                    throw new Error("Payment hash not found in invoice")
-                }
+                const paymentHash = extractUniquePaymentHash(decoded.sections)
+                const amountSection = decoded.sections.find(s => s.name === 'amount')
+                const numSatoshis = amountSection ? Math.floor(Number(amountSection.value) / 1000) : 0
 
                 return { numSatoshis, paymentHash, destination: destPubkeyFromBolt11(paymentRequest) }
             } catch (err: any) {
@@ -911,9 +917,10 @@ export default class {
         }
     }
 
-    isMalformedBolt11 = (paymentRequest: string): boolean => {
+    isMalformedBolt11(paymentRequest: string): boolean {
         try {
-            decodeBolt11(paymentRequest)
+            const decoded = decodeBolt11(paymentRequest)
+            extractUniquePaymentHash(decoded.sections)
             return false
         } catch {
             return true
@@ -1317,10 +1324,7 @@ export default class {
     private decodePaymentHash(paymentRequest: string): Buffer | null {
         try {
             const decoded = decodeBolt11(paymentRequest)
-            const section = decoded.sections.find(s => s.name === 'payment_hash')
-            if (!section || typeof section.value !== 'string') return null
-            const rHash = Buffer.from(section.value, 'hex')
-            return rHash.length === 32 ? rHash : null
+            return Buffer.from(extractUniquePaymentHash(decoded.sections), 'hex')
         } catch {
             return null
         }

@@ -241,8 +241,15 @@ export class ManagementManager {
                 throw new NmanageError({ code: 5, message, opts: { field: 'callback_url' } })
             }
         }
-        if (fields.payer_data && !Array.isArray(fields.payer_data)) {
-            throw new NmanageError({ code: 5, message: 'Invalid Field/Value', opts: { field: 'payer_data' } })
+        if (fields.payer_data !== undefined && fields.payer_data !== null) {
+            if (!Array.isArray(fields.payer_data)) {
+                throw new NmanageError({ code: 5, message: 'Invalid Field/Value', opts: { field: 'payer_data' } })
+            }
+            for (const data of fields.payer_data) {
+                if (typeof data !== 'string') {
+                    throw new NmanageError({ code: 5, message: 'Invalid Field/Value', opts: { field: 'payer_data' } })
+                }
+            }
         }
         try {
             assertNoReservedOfferPayerData(fields.payer_data)
@@ -358,11 +365,6 @@ export class ManagementManager {
         const offer = await this.validateOfferAccess(nmanageReq.offer.id, requestorPub, appId)
         this.validateOfferFields(nmanageReq.offer.fields)
         this.rejectDefaultOfferEdit(offer, nmanageReq.offer.fields)
-        for (const data of nmanageReq.offer.fields.payer_data || []) {
-            if (typeof data !== 'string') {
-                throw new NmanageError({ code: 5, message: 'Invalid Field/Value', opts: { field: 'payer_data' } })
-            }
-        }
         await this.storage.offerStorage.UpdateUserOffer(
             offer.app_user_id,
             nmanageReq.offer.id,

@@ -1,3 +1,5 @@
+import assert from "node:assert/strict"
+import { bech32 } from "@scure/base"
 import LND from "../services/lnd/lnd.js"
 import Main from "../services/main/index.js"
 import PaymentManager from "../services/main/paymentManager.js"
@@ -12,8 +14,20 @@ export const requires = "storage" as const
 const SAMPLE_BOLT11 =
     "lnbc10n1pj48ugqpp54w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w4sdq0v3jhxapdw3jhxaqnp4qvdcf32k0vfxgsyet5ldt246q4jaw8scx3sysx0lnstlt6w4m5rc72x6m7sqprhr5nu3977q5yuj78g7jckdq7f59xl49c4p9pupm8tmz6ddhexanqsj4qywvxqmmff4wnjwyqlxjd7y7fnrf55y0ygcwf7sqts06ap"
 
+const encodeTaggedBolt11 = (tags: Array<{ code: number, words: number[] }>): string => {
+    const decoded = bech32.decode(SAMPLE_BOLT11 as `${string}1${string}`, Number.MAX_SAFE_INTEGER)
+    const timestamp = decoded.words.slice(0, 7)
+    const sig = decoded.words.slice(-104)
+    const tagWords = tags.flatMap(({ code, words }) => [code, Math.floor(words.length / 32), words.length % 32, ...words])
+    return bech32.encode(decoded.prefix, [...timestamp, ...tagWords, ...sig], Number.MAX_SAFE_INTEGER)
+}
+
+const paymentHashWords = (fillByte: number, byteLen = 32): number[] =>
+    bech32.toWords(Uint8Array.from({ length: byteLen }, () => fillByte))
+
 export default async (T: StorageTestBase) => {
     await testLookupInvoiceCollectedSats(T)
+    await testDecodeInvoiceRejectsDuplicateOrInvalidPaymentHash(T)
     await testCheckMissedInvoicesRecovery(T)
     await testCheckMissedInvoicesPreservesFailedAndCountsOnlyCredited(T)
     await testCheckMissedInvoicesSkipsWhenProviderOnly(T)
@@ -60,6 +74,37 @@ const testLookupInvoiceCollectedSats = async (T: StorageTestBase) => {
         throw new Error("should not be called for malformed bolt11")
     })
     expect(await malformedLnd.LookupInvoiceCollectedSats("not-a-bolt11")).to.equal(null)
+}
+
+const testDecodeInvoiceRejectsDuplicateOrInvalidPaymentHash = async (T: StorageTestBase) => {
+    T.d("provider-only DecodeInvoice, isMalformedBolt11, and LookupInvoiceCollectedSats reject duplicate, missing, or short payment hashes")
+    const providerLnd = makeFakeLnd(async () => {
+        throw new Error("should not call LND lookupInvoice")
+    }, true)
+    const localLnd = makeFakeLnd(async () => {
+        throw new Error("should not call LND lookupInvoice for invalid payment hash")
+    }, false)
+
+    const validDecoded = await providerLnd.DecodeInvoice(SAMPLE_BOLT11)
+    expect(validDecoded.numSatoshis).to.equal(1)
+    expect(validDecoded.paymentHash).to.match(/^[0-9a-f]{64}$/)
+    expect(providerLnd.isMalformedBolt11(SAMPLE_BOLT11)).to.equal(false)
+
+    const duplicateHash = encodeTaggedBolt11([
+        { code: 1, words: paymentHashWords(0x11) },
+        { code: 1, words: paymentHashWords(0x22) },
+    ])
+    const missingHash = encodeTaggedBolt11([])
+    const shortHash = encodeTaggedBolt11([{ code: 1, words: paymentHashWords(0x33, 16) }])
+
+    await assert.rejects(() => providerLnd.DecodeInvoice(duplicateHash), /Duplicate payment hash in invoice/)
+    await assert.rejects(() => providerLnd.DecodeInvoice(missingHash), /Payment hash not found in invoice/)
+    await assert.rejects(() => providerLnd.DecodeInvoice(shortHash), /Invalid payment hash in invoice/)
+
+    for (const bad of [duplicateHash, missingHash, shortHash]) {
+        expect(providerLnd.isMalformedBolt11(bad)).to.equal(true)
+        expect(await localLnd.LookupInvoiceCollectedSats(bad)).to.equal(null)
+    }
 }
 
 const testCheckMissedInvoicesRecovery = async (T: StorageTestBase) => {

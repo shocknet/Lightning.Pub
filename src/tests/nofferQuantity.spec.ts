@@ -111,6 +111,25 @@ export default async (T: StorageTestBase) => {
     }
     T.d("RPC and CLINK Manage create/update reject reserved payer fields without changing offers")
 
+    const beforeInvalidPayerData = (await T.storage.offerStorage.GetAllUserOffers()).length
+    for (const badPayerData of [[123], ["order_id", null], [{}], "", 0, false, "order_id"]) {
+        const invalidFields = { ...fields, payer_data: badPayerData as unknown as string[] }
+        for (const action of ["create", "update"] as const) {
+            const request = action === "create"
+                ? { resource: "offer" as const, action, pointer: "quantity-seller", offer: { fields: invalidFields } }
+                : { resource: "offer" as const, action, offer: { id: fixed.offer_id, fields: invalidFields } }
+            await assert.rejects(management.HandleClinkManage({ appId: "app", pub: "manager", eventId: "invalid-payer-data" }, request), err => {
+                assert.ok(err instanceof NmanageError)
+                assert.equal(err.getPayload().code, 5)
+                assert.equal(err.getPayload().field, "payer_data")
+                return true
+            })
+        }
+    }
+    T.expect((await T.storage.offerStorage.GetAllUserOffers()).length).to.equal(beforeInvalidPayerData)
+    T.expect((await T.storage.offerStorage.GetOffer(fixed.offer_id))?.payer_data).to.deep.equal(fixed.payer_data)
+    T.d("CLINK Manage create/update reject non-array and non-string payer_data without changing offers")
+
     for (const value of [undefined, null, [], "bad", 2, {}, { order_id: "missing" }]) {
         await fail(pay(fixed.offer_id, value), 6, fixed.payer_data!)
     }
