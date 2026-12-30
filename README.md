@@ -314,7 +314,22 @@ DISABLE_LIQUIDITY_PROVIDER=true
 
 Automation is on by default. Disable it in the wizard or set `DISABLE_LIQUIDITY_PROVIDER=true`. A configured upstream going offline never falls back to local funding.
 
-With no open, pending, or closed channels, and sufficient chain balance, Pub opens one public channel of `LSP_CHANNEL_THRESHOLD` sats (default **250,000 sats**, zero push) to `LSP_BOOTSTRAP_PEER` (default `0301c3924df01f1a376ab20ce9273ee2c4a1f2354c3400e6357d3d4144981ae728@5.161.58.236:9735`; set `LSP_BOOTSTRAP_PEER=` to disable). Funds are checked against user balances, pending deposits, LND's anchor reserve, and a 2,500 sat max mining fee budget.
+With no open, pending, or closed channels and enough confirmed on-chain funds, Pub opens one public channel of `LSP_CHANNEL_THRESHOLD` sats (default **250,000 sats**, zero push). Pub accounts for LND's anchor reserve and a mining fee budget capped at 2,500 sats, and can fund channel opens and the initial inbound lease from confirmed on-chain user deposits. Pub can connect early to sync the graph, but waits for graph sync before funding.
+
+When `LSP_BOOTSTRAP_PEER` is unset, Pub measures TCP connection times in parallel and tries the fastest reachable peer first. Ties follow this order.
+
+| Peer | Address |
+| --- | --- |
+| LNBiG Hub-1 | `213.174.156.79:9735` |
+| LNBiG Hub-2 | `213.174.156.72:9735` |
+| Megalithic.me (small channels) | `146.190.169.210:9735` |
+| LNBiG Hub-3 | `46.229.165.147:9735` |
+| stacker.news | `52.5.194.83:9735` |
+| hashposition.com | `161.35.9.253:9735` |
+
+Pub skips failed probes and probes that take longer than two seconds. If LND cannot connect or a peer rejects the channel, Pub tries the next peer. After an open error, Pub checks for pending or open channels before retrying. If all candidates fail, Pub can retry on the next block.
+
+Set `LSP_BOOTSTRAP_PEER=pubkey@host:port` to use only that peer, with no probes or fallback to the list. Set `LSP_BOOTSTRAP_PEER=` (empty) to disable automatic on-chain opens while keeping inbound leases available.
 
 Once an active outbound channel exists (or when an upstream reaches `LSP_CHANNEL_THRESHOLD`, default 250,000 sats), Pub requests an inbound lease from ZEUS, Flashsats, and Megalith, picking the lowest quote—skipping LSPs whose minimum exceeds the requested size and quotes above `LSP_MAX_FEE_BPS` (default 350 bps; routing fees separate). With an upstream, Pub requests 125% of the gross balance; without one, `LSP_CHANNEL_THRESHOLD` sets both the initial outbound channel size and the inbound target. Set it to `0` to disable automatic channels.
 

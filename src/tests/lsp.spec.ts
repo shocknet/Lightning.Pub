@@ -10,7 +10,7 @@ export default async () => {
     const saved = process.env.LSP_BOOTSTRAP_PEER
     try {
         delete process.env.LSP_BOOTSTRAP_PEER
-        assert.equal(LoadLSPSettingsFromEnv({}).bootstrapPeer, "0301c3924df01f1a376ab20ce9273ee2c4a1f2354c3400e6357d3d4144981ae728@5.161.58.236:9735")
+        assert.equal(LoadLSPSettingsFromEnv({}).bootstrapPeer, undefined)
         process.env.LSP_BOOTSTRAP_PEER = '  custom-peer  '
         assert.equal(LoadLSPSettingsFromEnv({}).bootstrapPeer, 'custom-peer')
         process.env.LSP_BOOTSTRAP_PEER = ''
