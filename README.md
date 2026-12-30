@@ -314,7 +314,7 @@ DISABLE_LIQUIDITY_PROVIDER=true
 
 Automation is on by default. Disable it in the wizard or set `DISABLE_LIQUIDITY_PROVIDER=true`. A configured upstream going offline never falls back to local funding.
 
-With no open, pending, or closed channels and enough confirmed on-chain funds, Pub opens one public channel of `LSP_CHANNEL_THRESHOLD` sats (default **250,000 sats**, zero push). Pub accounts for user balances, pending deposits, LND's anchor reserve, and a mining fee budget capped at 2,500 sats. Pub can connect early to sync the graph, but waits for graph sync before funding.
+With no open, pending, or closed channels and enough confirmed on-chain funds, Pub opens one public channel of `LSP_CHANNEL_THRESHOLD` sats (default **250,000 sats**, zero push). Pub accounts for LND's anchor reserve and a mining fee budget capped at 2,500 sats, and can fund channel opens and the initial inbound lease from confirmed on-chain user deposits. Pub can connect early to sync the graph, but waits for graph sync before funding.
 
 When `LSP_BOOTSTRAP_PEER` is unset, Pub measures TCP connection times in parallel and tries the fastest reachable peer first. Ties follow this order.
 
