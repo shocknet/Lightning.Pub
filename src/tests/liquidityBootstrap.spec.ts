@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { Payment_PaymentStatus } from '../../proto/lnd/lightning.js'
 import { Watchdog } from '../services/main/watchdog.js'
 import LND from '../services/lnd/lnd.js'
+import { LiquidityBootstrap } from '../services/main/liquidityBootstrap.js'
 import { LiquidityManager } from '../services/main/liquidityManager.js'
 import SettingsManager from '../services/main/settingsManager.js'
 import type { StorageTestBase } from './testBase.js'
@@ -96,6 +97,75 @@ export default async (T: StorageTestBase) => {
     }
     const manager = createManager()
     const block = async (m = manager) => { state.blockHeight++; await m.onNewBlock() }
+
+    const firstChannel = async (override: string | undefined, failures: string[]) => {
+        lspSettings.bootstrapPeer = override
+        const probes: string[] = []
+        const connected: string[] = []
+        const attempted: string[] = []
+        const latency = new Map([
+            ['213.174.156.79', 20], ['213.174.156.72', 20], ['146.190.169.210', 10],
+            ['46.229.165.147', 30], ['52.5.194.83', 40], ['161.35.9.253', 50]
+        ])
+        const testLnd = {
+            ...lnd,
+            ConnectPeer: async ({ host }: { host: string }) => {
+                connected.push(host)
+                if (failures[0] === 'connect') {
+                    failures.shift()
+                    throw new Error('connection refused')
+                }
+            },
+            OpenChannel: async (...args: any[]) => {
+                attempted.push(args[0])
+                assert.deepEqual(args.slice(1), ['close-address', 250_000, 0, 2, [outpoint]])
+                const failure = failures.shift()
+                if (failure === 'pending') pending.pendingOpenChannels.push({})
+                if (failure === 'open') channels.push({})
+                if (failure) throw new Error(failure === 'reject' ? 'channel too small' : 'lost response')
+                return lnd.OpenChannel(...args)
+            }
+        }
+        const bootstrap = new LiquidityBootstrap(settings, storage, testLnd, async (ip, port) => {
+            probes.push(ip)
+            assert.equal(port, 9735)
+            if (failures[0] === 'timeout' && ip === '146.190.169.210') {
+                failures.shift()
+                throw new Error('timeout')
+            }
+            return latency.get(ip)!
+        })
+        await bootstrap.onNewBlock(async () => null)
+        const funded = bootstrap.feesPaid
+        pending.pendingOpenChannels.length = channels.length = opens.length = 0
+        return { probes, connected, attempted, funded }
+    }
+    const fastest = '146.190.169.210:9735'
+    const hub1 = '213.174.156.79:9735'
+    const hub2 = '213.174.156.72:9735'
+    const fallback = await firstChannel(undefined, ['connect', 'reject'])
+    assert.equal(fallback.probes.length, 6)
+    assert.deepEqual(fallback.connected, [fastest, hub1, hub2])
+    assert.deepEqual(fallback.attempted, [
+        '034ea80f8b148c750463546bd999bf7321a0e6dfc60aaf84bd0400a2e8d376c0d5',
+        '033e9ce4e8f0e68f7db49ffb6b9eecc10605f3f3fcb3c630545887749ab515b9c7'
+    ])
+    assert.equal(fallback.funded, 329)
+    const exhausted = await firstChannel(undefined, Array(6).fill('reject'))
+    assert.deepEqual(exhausted.connected, [fastest, hub1, hub2, '46.229.165.147:9735', '52.5.194.83:9735', '161.35.9.253:9735'])
+    assert.equal(exhausted.attempted.length, 6)
+    assert.equal(exhausted.funded, 0)
+    for (const outcome of ['pending', 'open']) {
+        const lost = await firstChannel(undefined, [outcome])
+        assert.deepEqual(lost.connected, [fastest])
+        assert.equal(lost.attempted.length, 1)
+    }
+    const timeout = await firstChannel(undefined, ['timeout'])
+    assert.deepEqual(timeout.connected, [hub1])
+    assert.deepEqual(await firstChannel(peer + '@' + host, ['reject']), {
+        probes: [], connected: [host], attempted: [peer], funded: 0
+    })
+    assert.deepEqual(await firstChannel('', []), { probes: [], connected: [], attempted: [], funded: 0 })
 
     lspSettings.bootstrapPeer = ''
     await block()
