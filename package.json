@@ -1,6 +1,6 @@
 {
   "name": "lnpub",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "A Nostr based account system and management platform for nodes on Bitcoin's Lightning Network",
   "main": "index.js",
   "scripts": {
@@ -53,7 +53,7 @@
     "@types/ssh2": "^1.15.5",
     "@types/ws": "^8.5.12",
     "@vulpemventures/secp256k1-zkp": "^3.2.1",
-    "axios": "^1.21.0",
+    "axios": "^1.22.0",
     "better-sqlite3": "12.8.0",
     "bitcoinjs-lib": "^6.1.10",
     "boltz-core": "^3.0.0",
