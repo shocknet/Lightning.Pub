@@ -335,7 +335,7 @@ export default class {
         await this.debitManager.releaseK1ForFailedInvoice(invoice, txId)
     }
 
-    invoicePaidCb: InvoicePaidCb = async (paymentRequest, amount, used) => {
+    invoicePaidCb: InvoicePaidCb = async (paymentRequest, amount, used, preimage) => {
         const log = getLogger({})
         const userInvoice = await this.storage.paymentStorage.GetInvoiceOwner(paymentRequest)
         if (!userInvoice) {
@@ -361,7 +361,7 @@ export default class {
         this.liquidityManager.afterInInvoicePaid()
         this.utils.stateBundler.AddTxPoint('invoiceWasPaid', amount, { used, from: 'system', timeDiscount: true }, paidInvoice.linkedApplication!.app_id)
         log("invoice credited successfully to user", paidInvoice.user.user_id, used, amount, paymentRequest)
-        await this.paymentSideEffects.TriggerPaidInvoiceSideEffects(log, paidInvoice)
+        await this.paymentSideEffects.TriggerPaidInvoiceSideEffects(log, paidInvoice, preimage)
     }
 
     async ResetNostr() {

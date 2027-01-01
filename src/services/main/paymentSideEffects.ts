@@ -22,7 +22,7 @@ export class PaymentSideEffects {
         this.notificationsManager = notificationsManager
     }
 
-    async TriggerPaidInvoiceSideEffects(log: PubLogger, paidInvoice: UserReceivingInvoice) {
+    async TriggerPaidInvoiceSideEffects(log: PubLogger, paidInvoice: UserReceivingInvoice, preimage?: string) {
         try {
             this.triggerPaidCallback(log, paidInvoice.callbackUrl, {
                 invoice: paidInvoice.invoice, amount: paidInvoice.paid_amount, payerData: paidInvoice.payer_data,
@@ -51,7 +51,7 @@ export class PaymentSideEffects {
         }
 
         try {
-            await this.createClinkReceipt(log, paidInvoice)
+            await this.createClinkReceipt(log, paidInvoice, preimage)
         } catch (err: any) {
             log(ERROR, "error creating clink receipt for invoice: " + err.message || "")
         }
@@ -174,7 +174,7 @@ export class PaymentSideEffects {
         this.utils.nostrSender.Send({ type: 'app', appId: invoice.linkedApplication.app_id }, { type: 'event', event }, zapInfo.relays || undefined)
     }
 
-    async createClinkReceipt(log: PubLogger, invoice: UserReceivingInvoice) {
+    async createClinkReceipt(log: PubLogger, invoice: UserReceivingInvoice, preimage?: string) {
         if (!invoice.clink_requester_pub || !invoice.clink_requester_event_id || !invoice.linkedApplication) {
             return
         }
@@ -182,8 +182,11 @@ export class PaymentSideEffects {
             toPub: invoice.clink_requester_pub,
             eventId: invoice.clink_requester_event_id
         })
-        // Receipt payload - payer's wallet already has the preimage
-        const event = encodeClinkResponse(CLINK_OFFER_KIND, { res: 'ok' }, {
+        // Receipt payload: a payment settled over Lightning MUST carry the
+        // preimage; an internal settlement is acknowledged without one
+        // (CLINK offers, "Payment Receipt").
+        const body = !invoice.internal && preimage ? { res: 'ok', preimage } : { res: 'ok' }
+        const event = encodeClinkResponse(CLINK_OFFER_KIND, body, {
             pub: invoice.clink_requester_pub,
             id: invoice.clink_requester_event_id,
         })

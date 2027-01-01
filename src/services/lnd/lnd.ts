@@ -758,7 +758,12 @@ export default class {
                 if (invoice.state === Invoice_InvoiceState.CANCELED) {
                     this.log(INFO, "Partial MPP invoice canceled with collected funds; crediting amtPaidSat", { amtPaidSat: collected })
                 }
-                this.invoicePaidCb(invoice.paymentRequest, collected, 'lnd')
+                // A settled invoice carries its preimage, which a CLINK receipt for a
+                // Lightning payment must include (CLINK offers, "Payment Receipt").
+                const preimage = invoice.state === Invoice_InvoiceState.SETTLED && invoice.rPreimage.length === 32
+                    ? Buffer.from(invoice.rPreimage).toString('hex')
+                    : undefined
+                this.invoicePaidCb(invoice.paymentRequest, collected, 'lnd', preimage)
             }
         })
         let restarted = false
